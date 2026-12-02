@@ -25,6 +25,9 @@ jobs:
       - name: Validate DuckDB schema
         run: python -c "from invariant_miner.db import init_db; init_db(':memory:')"
 
+      - name: Verify deterministic Markdown catalog is up to date
+        run: invariant-db export-catalog --check
+
       - name: Lint with ruff
         run: ruff check miner
 

@@ -1,0 +1,146 @@
+[
+  {
+    "id": "bench-ledger-01",
+    "domain": "ledger",
+    "code": "fn settle_transfer(from_acct: AccountId, to_acct: AccountId, transfer_amt: u64, balances: &mut Map<AccountId, u64>) { assert!(balances[from_acct] >= transfer_amt); balances[from_acct] -= transfer_amt; balances[to_acct] += transfer_amt; }",
+    "expected_invariants": ["ledger.conserved_total_supply", "ledger.non_negative_balances"],
+    "expected_exception_keywords": ["mint", "burn", "exempt"],
+    "expected_helper_keywords": ["finsupp", "frame", "precondition"]
+  },
+  {
+    "id": "bench-ledger-02",
+    "domain": "ledger",
+    "code": "CREATE TABLE account_holds (account_id UUID PRIMARY KEY, posted_balance BIGINT NOT NULL, reserved_hold BIGINT NOT NULL CHECK (reserved_hold <= posted_balance));",
+    "expected_invariants": ["ledger.pending_holds_bounded"],
+    "expected_exception_keywords": ["release", "expiry"],
+    "expected_helper_keywords": ["hold", "balance"]
+  },
+  {
+    "id": "bench-ledger-03",
+    "domain": "ledger",
+    "code": "def execute_swap_with_protocol_fee(balances, fee_pool, mint_amount, burn_amount): pass # total user supply plus fee clearing pool equals net issuance",
+    "expected_invariants": ["ledger.fee_and_issuance_accounting", "ledger.conserved_total_supply"],
+    "expected_exception_keywords": ["mint", "burn", "rounding"],
+    "expected_helper_keywords": ["feepool", "netissued", "finsupp"]
+  },
+  {
+    "id": "bench-auth-01",
+    "domain": "auth",
+    "code": "func GrantRole(actor Principal, target Principal, requestedPerm RoleCeiling) error { if !withinRoleCeiling(target, requestedPerm) { return ErrPrivilegeEscalation } }",
+    "expected_invariants": ["auth.no_privilege_escalation"],
+    "expected_exception_keywords": ["emergency", "audit"],
+    "expected_helper_keywords": ["ceiling", "hierarchy"]
+  },
+  {
+    "id": "bench-auth-02",
+    "domain": "auth",
+    "code": "def update_org_policy(tenant_id: str, org_policies: dict, actor_tenant: str): assert tenant_id == actor_tenant # other tenants must stay isolated",
+    "expected_invariants": ["auth.tenant_isolation", "core.frame_isolation"],
+    "expected_exception_keywords": ["cross-tenant", "platform admin", "sweeps"],
+    "expected_helper_keywords": ["frame", "tenant_id"]
+  },
+  {
+    "id": "bench-auth-03",
+    "domain": "auth",
+    "code": "fn authenticate_bearer_token(active_caps: &Set<CapId>, revoked_caps: &Set<CapId>, cap: CapId) -> bool { !revoked_caps.contains(&cap) && active_caps.contains(&cap) }",
+    "expected_invariants": ["auth.capability_revocation"],
+    "expected_exception_keywords": ["grace", "jwt"],
+    "expected_helper_keywords": ["revoked", "active"]
+  },
+  {
+    "id": "bench-workflow-01",
+    "domain": "workflow",
+    "code": "enum OrderStatus { Created, Paid, Shipped, Cancelled } fn advance(curr: OrderStatus, next: OrderStatus) { if curr == Shipped || curr == Cancelled { return Err(TerminalStage); } }",
+    "expected_invariants": ["workflow.terminal_and_legal_transitions"],
+    "expected_exception_keywords": ["compensating", "rollback"],
+    "expected_helper_keywords": ["terminal", "rank"]
+  },
+  {
+    "id": "bench-workflow-02",
+    "domain": "workflow",
+    "code": "async function handlePaymentWebhook(tx_id: string, processed_keys: Set<string>) { if (processed_keys.has(tx_id)) return cachedResult; processed_keys.add(tx_id); }",
+    "expected_invariants": ["core.idempotent_action"],
+    "expected_exception_keywords": ["audit", "side effects", "deduplication"],
+    "expected_helper_keywords": ["deduplication", "no-op"]
+  },
+  {
+    "id": "bench-allocation-01",
+    "domain": "allocation",
+    "code": "struct SkuStock { available: u64, reserved: u64, consumed: u64, total: u64 } fn reserve_stock(s: &mut SkuStock, qty: u64) { require(qty <= s.available); s.available -= qty; s.reserved += qty; }",
+    "expected_invariants": ["allocation.reservation_conservation"],
+    "expected_exception_keywords": ["restocking", "expansion"],
+    "expected_helper_keywords": ["available", "reserved"]
+  },
+  {
+    "id": "bench-allocation-02",
+    "domain": "allocation",
+    "code": "CREATE TABLE room_bookings (room_id INT, during TSRANGE, seats INT, EXCLUDE USING gist (room_id WITH =, during WITH &&)); -- enforce slot non-overlap and capacity",
+    "expected_invariants": ["allocation.capacity_and_disjoint_bookings"],
+    "expected_exception_keywords": ["overbooking", "waitlist"],
+    "expected_helper_keywords": ["overlap", "capacity"]
+  },
+  {
+    "id": "bench-allocation-03",
+    "domain": "allocation",
+    "code": "def acquire_exclusive_lease(resource_id: str, principal: str, lease_holders: dict): assert resource_id not in lease_holders; lease_holders[resource_id] = principal",
+    "expected_invariants": ["core.exclusive_ownership"],
+    "expected_exception_keywords": ["shared read", "locks"],
+    "expected_helper_keywords": ["ownership", "unheld"]
+  },
+  {
+    "id": "bench-consensus-01",
+    "domain": "consensus",
+    "code": "theorem consensus_safety: forall v1 v2, decided v1 -> decided v2 -> v1 = v2 (* majority quorum intersection across ballot terms *)",
+    "expected_invariants": ["consensus.quorum_agreement"],
+    "expected_exception_keywords": ["reconfiguration", "handoff"],
+    "expected_helper_keywords": ["quorum_intersection", "finset", "strengthening"]
+  },
+  {
+    "id": "bench-consensus-02",
+    "domain": "consensus",
+    "code": "-- Kondo regular invariants for replica protocol: every received_msg was previously in sent_msgs; monotonic epoch counter; exclusive leader ownership",
+    "expected_invariants": ["consensus.kondo_regular_invariants"],
+    "expected_exception_keywords": ["byzantine"],
+    "expected_helper_keywords": ["kondo", "monotonicity", "ownership"]
+  },
+  {
+    "id": "bench-storage-01",
+    "domain": "storage",
+    "code": "fn delete_primary_record(primary: &mut Map<Key, Val>, secondary_idx: &mut Map<IdxKey, Key>, k: Key) { primary.remove(&k); secondary_idx.retain(|_, v| *v != k); }",
+    "expected_invariants": ["storage.secondary_index_referential"],
+    "expected_exception_keywords": ["eventual", "rebuild"],
+    "expected_helper_keywords": ["delete", "primary"]
+  },
+  {
+    "id": "bench-storage-02",
+    "domain": "storage",
+    "code": "fn roundtrip_wal_frame(frame: WireFrame, wal_log: &mut Vec<u8>) { let bytes = encode_wire(frame); assert_eq!(decode_wire(&bytes), Some(frame)); wal_log.extend(bytes); }",
+    "expected_invariants": ["storage.codec_roundtrip_and_wal"],
+    "expected_exception_keywords": ["lossy", "wire"],
+    "expected_helper_keywords": ["bijective", "framing", "monotonicity"]
+  },
+  {
+    "id": "bench-discovered-01",
+    "domain": "discovered",
+    "code": "function verifySignedRequest(address signer, uint256 incoming_nonce, bytes calldata sig) external { require(incoming_nonce > lastNonce[signer], \"replay detected\"); lastNonce[signer] = incoming_nonce; }",
+    "expected_invariants": ["discovered.replay_protection"],
+    "expected_exception_keywords": ["rotation", "epoch"],
+    "expected_helper_keywords": ["lastnonce", "frame"]
+  },
+  {
+    "id": "bench-discovered-02",
+    "domain": "discovered",
+    "code": "def consume_rate_limit_token(tokens: int, max_burst: int, refill_amt: int) -> int: assert tokens >= 1; return min(max_burst, tokens - 1 + refill_amt)",
+    "expected_invariants": ["discovered.rate_limit_token_bucket"],
+    "expected_exception_keywords": ["burst", "health-check"],
+    "expected_helper_keywords": ["clamp", "maxburst", "consume"]
+  },
+  {
+    "id": "bench-discovered-03",
+    "domain": "discovered",
+    "code": "function swapExactIn(uint256 amountIn, uint256 min_out_slippage, uint256 rollout_pct) external { require(actual_out >= min_out_slippage); require(rollout_pct <= 100); }",
+    "expected_invariants": ["discovered.slippage_and_rollout_bounds"],
+    "expected_exception_keywords": ["zero-slippage", "rebalancing"],
+    "expected_helper_keywords": ["minout", "rolloutpct"]
+  }
+]
