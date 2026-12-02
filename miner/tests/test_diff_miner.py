@@ -115,3 +115,19 @@ def test_shallow_boundary_commit_is_not_mined(tmp_path: Path) -> None:
     )
     # depth=1: the only commit is the shallow boundary, so nothing may be attributed to it
     assert mine_git_repo_bugfix_diffs(shallow, repo_id="r") == []
+
+
+def test_bugfix_diffs_honor_double_star_excludes(tmp_path: Path) -> None:
+    """Top-level `lib/...` paths are excluded by `**/lib/**` in bug-fix diff mining."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main", ".")
+    (repo / "lib").mkdir()
+    (repo / "lib" / "a.rs").write_text("fn f(a: u64, b: u64) {}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "initial import")
+    (repo / "lib" / "a.rs").write_text("fn f(a: u64, b: u64) {\n    assert!(a <= b);\n}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "fix: check bounds")
+
+    assert mine_git_repo_bugfix_diffs(repo, repo_id="r", exclude=("**/lib/**",)) == []

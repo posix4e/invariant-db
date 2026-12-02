@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import re
 import subprocess
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 from invariant_miner.extractors import (
     EXT_LANGUAGE,
     extract_predicates_from_text,
+    is_excluded_path,
     is_unit_test_path,
 )
 from invariant_miner.models import MinedPredicate
@@ -176,7 +176,7 @@ def mine_git_repo_bugfix_diffs(
         for rel_path, added in ranges.items():
             if Path(rel_path).suffix.lower() not in EXT_LANGUAGE:
                 continue
-            if is_unit_test_path(rel_path) or any(fnmatchcase(rel_path, pat) for pat in exclude):
+            if is_unit_test_path(rel_path) or is_excluded_path(rel_path, exclude):
                 continue
             new_text = _git(repo_dir, "show", f"{sha}:{rel_path}")
             old_text = _git(repo_dir, "show", f"{sha}^:{rel_path}")

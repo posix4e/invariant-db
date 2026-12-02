@@ -1,9 +1,17 @@
 """Tests for corpus manifest loading, file sampling, de-duplication, capping and licenses."""
 
 import json
+import subprocess
 from pathlib import Path
 
-from invariant_miner.harvest import dedupe_predicates, list_source_files, stratified_cap
+from invariant_miner.extractors import is_excluded_path
+from invariant_miner.harvest import (
+    _ensure_repo_commit,
+    _git_head_sha,
+    dedupe_predicates,
+    list_source_files,
+    stratified_cap,
+)
 from invariant_miner.models import MinedPredicate
 from invariant_miner.sampler import (
     classify_license_text,
@@ -117,3 +125,47 @@ def test_committed_corpus_manifest_is_well_formed() -> None:
     assert [r["repo"].lower() for r in raw["repos"]] == sorted(
         r["repo"].lower() for r in raw["repos"]
     )
+
+
+def test_is_excluded_path_handles_double_star_zero_segments() -> None:
+    """`**/` globs match zero or more directories, including top-level paths."""
+    assert is_excluded_path("lib/foo.sol", ("**/lib/**",)) is True
+    assert is_excluded_path("a/lib/foo.sol", ("**/lib/**",)) is True
+    assert is_excluded_path("mylib/foo.sol", ("**/lib/**",)) is False
+    assert is_excluded_path("pkg/testserver_a.go", ("pkg/**/testserver*.go",)) is True
+    assert is_excluded_path("pkg/sub/testserver_a.go", ("pkg/**/testserver*.go",)) is True
+    assert is_excluded_path("api.pb.go", ("**/*.pb.go",)) is True
+
+
+def test_ensure_repo_commit_checks_reused_clone_head(tmp_path: Path) -> None:
+    """Reused clones must match the pinned manifest commit or be checked out cleanly."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(cwd: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    git(origin, "init", "-q", "-b", "main", ".")
+    (origin / "f.rs").write_text("fn f() {}\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "c1")
+    c1 = _git_head_sha(origin)
+    assert c1 is not None
+
+    (origin / "f.rs").write_text("fn g() {}\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "c2")
+    c2 = _git_head_sha(origin)
+    assert c2 is not None and c2 != c1
+
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", f"file://{origin}", str(clone)], check=True)
+    assert _ensure_repo_commit(clone, f"file://{origin}", c2, clone_missing=False) is True
+    assert _ensure_repo_commit(clone, f"file://{origin}", c1, clone_missing=False) is False
+    assert _ensure_repo_commit(clone, f"file://{origin}", c1, clone_missing=True) is True
+    assert _git_head_sha(clone) == c1

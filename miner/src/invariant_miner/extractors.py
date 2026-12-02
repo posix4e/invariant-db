@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from invariant_miner.lexing import (
@@ -46,6 +47,7 @@ __all__ = [
     "extract_predicates_from_text",
     "extract_variable_names",
     "is_boilerplate_predicate",
+    "is_excluded_path",
     "is_unit_test_path",
 ]
 
@@ -194,6 +196,49 @@ def is_unit_test_path(rel_path: str) -> bool:
     if any(t in _TEST_STEM_TOKENS for t in tokens):
         return True
     return bool(_TEST_STEM_SUFFIX.search(stem) or _TEST_STEM_PREFIX.search(stem))
+
+
+def _match_glob_parts(path_parts: tuple[str, ...], pat_parts: tuple[str, ...]) -> bool:
+    """Match slash-split path segments against glob segments where `**` matches 0+ segments."""
+    pi = 0
+    qi = 0
+    star_qi = -1
+    star_pi = 0
+    n_p = len(path_parts)
+    n_q = len(pat_parts)
+    while pi < n_p:
+        if qi < n_q and pat_parts[qi] == "**":
+            star_qi = qi
+            star_pi = pi
+            qi += 1
+        elif qi < n_q and fnmatchcase(path_parts[pi], pat_parts[qi]):
+            pi += 1
+            qi += 1
+        elif star_qi != -1:
+            star_pi += 1
+            pi = star_pi
+            qi = star_qi + 1
+        else:
+            return False
+    while qi < n_q and pat_parts[qi] == "**":
+        qi += 1
+    return qi == n_q
+
+
+def is_excluded_path(rel_path: str, exclude: tuple[str, ...]) -> bool:
+    """Return True if `rel_path` matches any glob pattern in `exclude` (`**` matches 0+ dirs)."""
+    norm_path = rel_path.replace("\\", "/").strip("/")
+    path_parts = tuple(norm_path.split("/")) if norm_path else ()
+    for pat in exclude:
+        norm_pat = pat.replace("\\", "/").strip("/")
+        if not norm_pat:
+            continue
+        if "**" in norm_pat:
+            if _match_glob_parts(path_parts, tuple(norm_pat.split("/"))):
+                return True
+        elif fnmatchcase(norm_path, norm_pat):
+            return True
+    return False
 
 
 _NULLISH = (

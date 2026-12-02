@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 from collections import defaultdict
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,7 @@ from invariant_miner.embeddings import (
     LocalLSAEmbeddingProvider,
     upsert_predicate_embeddings,
 )
-from invariant_miner.extractors import EXT_LANGUAGE, extract_predicates_from_text
+from invariant_miner.extractors import EXT_LANGUAGE, extract_predicates_from_text, is_excluded_path
 from invariant_miner.models import MinedPredicate
 from invariant_miner.normalizer import build_invariant_card, build_predicate_card, enrich_predicate
 from invariant_miner.sampler import (
@@ -132,8 +131,55 @@ def clone_repo(
     return ok
 
 
+def _ensure_repo_commit(
+    repo_dir: Path,
+    url: str,
+    commit: str | None,
+    *,
+    clone_missing: bool,
+    depth: int = CLONE_DEPTH,
+    timeout: int = 1200,
+) -> bool:
+    """Ensure `repo_dir` is a git checkout at `commit` (when pinned), cloning/fetching if allowed."""
+    if not (repo_dir / ".git").exists():
+        return clone_missing and clone_repo(url, repo_dir, depth=depth, commit=commit, timeout=timeout)
+    if not commit:
+        return True
+    head = _git_head_sha(repo_dir)
+    if head == commit:
+        return True
+    if not clone_missing:
+        logger.warning("Existing clone %s is at %s, expected %s", repo_dir, head, commit)
+        return False
+
+    def run(*args: str) -> bool:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_dir), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        return proc.returncode == 0
+
+    if run("checkout", "-q", commit) and _git_head_sha(repo_dir) == commit:
+        return True
+    if (
+        run("fetch", "-q", f"--depth={depth}", "origin", commit)
+        and run("checkout", "-q", commit)
+        and _git_head_sha(repo_dir) == commit
+    ):
+        return True
+    return clone_repo(url, repo_dir, depth=depth, commit=commit, timeout=timeout) and (
+        _git_head_sha(repo_dir) == commit
+    )
+
+
 def _excluded(rel_path: str, exclude: tuple[str, ...]) -> bool:
-    return any(fnmatchcase(rel_path, pat) for pat in exclude)
+    return is_excluded_path(rel_path, exclude)
 
 
 def list_source_files(
@@ -505,9 +551,8 @@ def harvest_from_manifest(
                 report["skipped"][entry.repo] = entry.skip
                 continue
             repo_dir = clones_dir / entry.slug
-            missing = not (repo_dir / ".git").exists()
-            if missing and not (
-                clone_missing and clone_repo(entry.url, repo_dir, commit=entry.commit)
+            if not _ensure_repo_commit(
+                repo_dir, entry.url, entry.commit, clone_missing=clone_missing
             ):
                 report["failed"].append(entry.repo)
                 continue

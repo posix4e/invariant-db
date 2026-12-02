@@ -8,15 +8,12 @@ would contain:
 
 Everything is derived from the git-tracked `data/` directory at the checked-out commit:
 
-1. Embeddings are recomputed with the pipeline's own entry point
-   (`harvest.embed_and_cluster_db`) on a scratch database. That function also re-clusters; the
-   scratch clusters are thrown away, and only the predicate and canonical vectors are kept.
-2. Cluster centroids are recomputed for the clusters in `data/` (unit-normalised mean of the
-   member vectors, the formula `clustering.cluster_predicates` uses), so they match the curated
-   cluster ids rather than whatever a fresh clustering run would produce.
-3. The three Parquet files are written in the layout `snapshots.rebuild_db(embeddings_dir=...)`
+1. Embeddings and cluster centroids are recomputed with the pipeline's own entry point
+   (`harvest.embed_db`) on a scratch database built from `data/`, preserving the curated cluster
+   IDs and memberships.
+2. The three Parquet files are written in the layout `snapshots.rebuild_db(embeddings_dir=...)`
    reads, and the release DuckDB file is rebuilt from `data/` plus those files.
-4. `SHA256SUMS`, `release-manifest.json` and the release notes are generated from the result.
+3. `SHA256SUMS`, `release-manifest.json` and the release notes are generated from the result.
 """
 
 from __future__ import annotations
@@ -30,8 +27,7 @@ from importlib import metadata
 from pathlib import Path
 
 import duckdb
-import numpy as np
-from invariant_miner.harvest import embed_and_cluster_db
+from invariant_miner.harvest import embed_db
 from invariant_miner.snapshots import (
     CANONICAL_TABLES,
     EMBEDDING_EXPORTS,
@@ -58,22 +54,21 @@ def _compute_vectors(data_dir: Path) -> dict[str, list[tuple]]:
     """Return the rows of each embedding table, keyed by source table name."""
     scratch = rebuild_db(":memory:", data_dir=data_dir)
     try:
-        memberships = scratch.execute(
-            "SELECT cluster_id, predicate_id FROM cluster_memberships ORDER BY 1, 2"
-        ).fetchall()
-        cluster_ids = [
-            row[0]
-            for row in scratch.execute(
-                "SELECT cluster_id FROM invariant_clusters ORDER BY 1"
-            ).fetchall()
-        ]
-        embed_and_cluster_db(scratch)
+        embed_db(scratch)
         predicates = scratch.execute(
             """
             SELECT predicate_id, embedding_model, embedding
             FROM mined_predicates
             WHERE embedding IS NOT NULL
             ORDER BY predicate_id
+            """
+        ).fetchall()
+        centroids = scratch.execute(
+            """
+            SELECT cluster_id, centroid
+            FROM invariant_clusters
+            WHERE centroid IS NOT NULL
+            ORDER BY cluster_id
             """
         ).fetchall()
         canonicals = scratch.execute(
@@ -86,21 +81,6 @@ def _compute_vectors(data_dir: Path) -> dict[str, list[tuple]]:
         ).fetchall()
     finally:
         scratch.close()
-
-    vector_of = {pid: np.asarray(vec, dtype=np.float32) for pid, _model, vec in predicates}
-    members: dict[str, list[np.ndarray]] = {cid: [] for cid in cluster_ids}
-    for cluster_id, predicate_id in memberships:
-        if predicate_id in vector_of:
-            members[cluster_id].append(vector_of[predicate_id])
-    centroids: list[tuple] = []
-    for cluster_id in cluster_ids:
-        if not members[cluster_id]:
-            continue
-        centroid = np.stack(members[cluster_id]).mean(axis=0)
-        norm = float(np.linalg.norm(centroid))
-        if norm > 0:
-            centroid = centroid / norm
-        centroids.append((cluster_id, centroid.astype(np.float32).tolist()))
 
     return {
         "mined_predicates": predicates,

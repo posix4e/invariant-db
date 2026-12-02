@@ -146,7 +146,14 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$VERSION" > /dev/null 2>&1; then
+            existing=$(gh release view "$VERSION" --json assets --jq '.assets[].name')
             gh release upload "$VERSION" dist/assets/* --clobber
+            while IFS= read -r asset; do
+              [ -n "$asset" ] || continue
+              if [ ! -e "dist/assets/${asset}" ]; then
+                gh release delete-asset "$VERSION" "$asset" --yes
+              fi
+            done <<< "$existing"
             gh release edit "$VERSION" --notes-file dist/RELEASE_NOTES.md
           else
             gh release create "$VERSION" dist/assets/* \

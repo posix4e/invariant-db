@@ -85,7 +85,7 @@ in-memory rebuild from `--data-dir`), `--data-dir`, `--lean-dir`.
 - `no_confident_match: true` means nothing reached the threshold. The listed hits are then
   weak leads; treat the answer as "no invariant suggested" unless a lead clearly fits.
 - An unrelated or empty snippet returns an empty `results` list or an error, not filler.
-- `tier` is `canonical` (reviewed, has Lean bindings) or `empirical_cluster` (unreviewed).
+- `tier` is `canonical` (curated, has Lean bindings) or `empirical_cluster` (LLM-reviewed cluster, informal evidence, not formalized).
 
 A confident hit is a candidate to check, not a verdict: confirm that the invariant's
 summary and exceptions describe your code before acting on it.
