@@ -1,0 +1,3366 @@
+{
+ "version": 1,
+ "review": {
+  "rubric": "data/curation/REVIEW_INSTRUCTIONS.md",
+  "method": "LLM-assisted review. Each cluster was judged from 15 members drawn at random (seeded by cluster id), or from all of its distinct expressions when it has fewer. Every proposed link was then re-checked against the cluster's full member list by a second pass.",
+  "samples_per_cluster": 15,
+  "link_threshold": 0.6,
+  "carried_over": 140,
+  "carried_over_note": "Reviews carried over from the preceding clustering run for clusters that kept at least 85% of their members (Jaccard); all other clusters were reviewed afresh. Three carried-over clusters that had gained members were re-read in full.",
+  "outcome": {
+   "linked": 6,
+   "noise": 59,
+   "open": 167
+  }
+ },
+ "clusters": [
+  {
+   "cluster_id": "cluster:0318e2ca12a0",
+   "is_noise": true,
+   "label": "Mixed checks sharing a `get` / `Get*` accessor call",
+   "summary": "DuckDB vector/expression/statistics type-tag asserts, OAuth `openid` scope checks and unrelated `.get(...)` conditions.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token `get`. DuckDB type-tag asserts are 6/15; the rest are unrelated conditions on whatever a getter returned.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:0331ca554efb",
+   "is_noise": false,
+   "label": "Smart-contract caller checks: msg.sender must be the owner/admin or an authorized party",
+   "summary": "Solidity requires and Certora rules constraining msg.sender: equal to the owner, equal to a getter's result, or passed to an authorization predicate. Eleven of the 15 samples are identifier-abstracted shapes, so most can only be judged by shape.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to auth.no_privilege_escalation although it is the nearest canonical: only 5 samples are clearly owner/admin-role checks ('if (owner() != _msgSender()) revert', 'require(msg.sender == owner)', 'rule v1: assert v2.msg.sender == v3()', 'v1.v2() == msg.sender', 'v1.v2(msg.sender)'). Six more abstracted shapes such as 'v1(v2, msg.sender)' and 'msg.sender == v1 or v2[v1][msg.sender]' look like caller-consent predicates but cannot be confirmed as owner/admin role checks, and four are unrelated (a balance bound 'v1 <= v2[msg.sender]', a caller-confirmation check, 'msg.sender != v1()', a Postgres assert). The confirmed count is below 9 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:03a9d676f060",
+   "is_noise": false,
+   "label": "Paxos-family TLA+ type invariants and acceptor/message inductive invariants",
+   "summary": "TLA+ definitions from Paxos, Paxos Commit and Byzantine Paxos specs: TypeOK predicates over ballots, acceptors and message sets, and invariants tying acceptor state (maxBal, maxVBal, votes) to the messages sent.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "consensus",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: 6 samples are TypeOK-style typing predicates (two from an unrelated memory spec) and 2 are SafeAt definitions; only about 6 are acceptor/message invariants resembling consensus.kondo_regular_invariants, below threshold, and none states quorum intersection or single-value agreement (consensus.quorum_agreement).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:075ccf5e5a6a",
+   "is_noise": false,
+   "label": "Offset validity checks: non-negative, below buffer/limit, expected numeric type",
+   "summary": "About two thirds of the samples validate an offset or position before use: it must be non-negative or not a -1 sentinel, below a buffer length or integer limit, or of an integer type. The rest are TLA+ refinement steps for Seek/SetLength and instruction-count checks on offset expressions.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: range/type validation of offsets, not log monotonicity or round-trip. Borderline coherent (about 9-10 of 15 fit the summary).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:08fe91e8d86d",
+   "is_noise": false,
+   "label": "Entity status must (or must not) equal a specific lifecycle status before proceeding",
+   "summary": "Guards and assertions comparing a status field with a fixed status value: booking or payment collection not cancelled, payment session authorized, pod Running, actor active, processing not stopped. Three samples are HTTP, chain or service-UID status comparisons of a different kind.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "workflow",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to workflow.terminal_and_legal_transitions: the samples are point-in-time status preconditions. Only about 6 of 15 (cancelled / stopped / terminal-payout / must-be-authorized guards) could be read as transition-legality or terminal-state rules, below the 9 needed, and none shows the transition itself.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:09059405b9fb",
+   "is_noise": true,
+   "label": "Noise: Dafny/Verus postconditions sharing only the `ensures Pred(...)` shape",
+   "summary": "Formal-spec postconditions that some named predicate holds of a result; 6 of 15 concern (Strictly)Increasing sequences, the rest are unrelated (base64 format, modular-arithmetic lemmas, graph ordering, allocation, EOF).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "No property is common to two thirds of the samples: the largest sub-theme (sortedness of constructed sequences) covers only 6 of 15 and no structural pattern fits most samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:0ad0731941f3",
+   "is_noise": true,
+   "label": "Mixed checks sharing the token `source`",
+   "summary": "Flag-bit asserts, enum tags, instance and type checks, and equalities or inequalities of unrelated things that happen to be called `source`.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token `source`; no property is shared by more than 3/15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:0e82f1d0b7ab",
+   "is_noise": true,
+   "label": "Mixed checks mentioning a hash (digest equality, hash tables, algorithm choice)",
+   "summary": "Assorted checks that mention a hash: block or storage hash equals the expected one, ECDSA signer recovery, required hash algorithm, membership or duplicate of a hash, and hash-table internals.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise (close call): only 7 of 15 are hash or signature verification equalities; the rest are algorithm-choice checks, membership tests and unrelated hash-table or sort internals, so no summary holds for two thirds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:102649b74226",
+   "is_noise": false,
+   "label": "Message/frame/block header field has the expected kind or equals the computed value",
+   "summary": "Checks on a message, frame, page or block header: a type/command/operation field is the expected kind (or not reserved), or a header checksum, state root, bloom or transaction id equals the independently computed value.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "networking",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: header field validation (7 expected-kind checks, 4 hash/checksum equalities). These are not encode/decode round-trip statements, so storage.codec_roundtrip_and_wal does not apply; the single revision comparison is not enough for a monotonic link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1086cbee425c",
+   "is_noise": false,
+   "label": "Index variable range-checked against collection length or another bound",
+   "summary": "Guards and assertions that idx is non-negative and not past the length of the collection it indexes, with a few loop invariants and element equalities on idx.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: index-bounds checks; states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:11b1e36cd903",
+   "is_noise": false,
+   "label": "Verus/Dafny ensures-clause equalities, mostly integer arithmetic identities",
+   "summary": "Postcondition equalities from verified lemmas and functions; most are integer arithmetic identities (modular arithmetic, commutativity, distributivity, division), a few are equalities on sequence lengths or returned values.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: mathematical lemma postconditions, not properties of a ledger or state machine. Conserved is the nearest hint only because the samples are equalities between two expressions; none is a conservation law.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:11c131d02811",
+   "is_noise": false,
+   "label": "Postgres internal asserts: node/command kind tag is the expected one; paired fields agree",
+   "summary": "Postgres `Assert`s that a parse, plan or executor structure carries the expected kind tag (rtekind, commandType, contype, reloptkind) or that a local value equals the corresponding field of a related structure.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: internal sanity assertions on kind tags (7/15) and field agreement (8/15); no canonical property. Hint is the closest fit (value restricted to an expected kind).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:11dc6d77d332",
+   "is_noise": false,
+   "label": "Length or offset does not exceed a buffer size or fixed limit",
+   "summary": "Assertions that a length, byte count or begin + len offset is at most the containing buffer's length or a fixed limit (255, 1), plus a few guards requiring a minimum number of parts.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Buffer and length bound checks; `queue_owned.len <= 255` is a size limit, not an ownership property. No canonical invariant is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:12d399df15d0",
+   "is_noise": true,
+   "label": "Noise: assorted `IsValid` / `Valid()` predicate checks",
+   "summary": "Calls to differently defined validity predicates: Postgres pointer/OID/LSN validity macros, Dafny Valid() and ValidChange() clauses, and UTF-8, hostname, space-id and lifespan validators.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the token `valid`; the predicates share no property. No structural pattern fits most samples (handle-is-not-sentinel 5-6, format validation 4, Dafny object invariants 3). One Dafny sample (`old(history) <= history`) is a log-prefix property but it is 1 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:12dadbca838d",
+   "is_noise": false,
+   "label": "Type tag must equal the expected variant before use (node->type == EXPECTED)",
+   "summary": "Every sample requires a type discriminator field (jsonb value type, command type, physical column type, credential or API-key type) to be a specific variant.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: tag checks on tagged unions. Coherent despite the generic token 'type', since every sample compares a type field with an expected variant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:13e12b2d8b4f",
+   "is_noise": false,
+   "label": "Directory validity: exists, is a directory, or must not already exist",
+   "summary": "Guards on directory paths: the directory must exist or be creatable, be a directory rather than a file, not already exist (WAL dir), or have a parent distinct from itself.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: filesystem directory existence checks (9/14); not index-to-record referential integrity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:146dc3593a13",
+   "is_noise": true,
+   "label": "Mixed checks on variables named `data`",
+   "summary": "Unrelated checks sharing the token `data`: six SPL-governance account-field equality guards, plus Postgres buffer/checksum assertions, a variant type check, a WebAuthn algorithm check, a Kafka producer-id sign check and others.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: only 6/15 (Solana governance record field must equal the supplied account) share a theme; the other nine are held together only by the generic token `data`.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:15c0ac0a3e34",
+   "is_noise": false,
+   "label": "Buffer length, index or size stays within the buffer's bounds or a size limit",
+   "summary": "Mostly assertions and guards that a length, offset or size fits within a buffer's length or an upper limit (9 of 15); the rest check a buffer's type, state or non-nullness.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: memory-buffer bounds checks, not capacity-of-bookings, WAL or codec properties. One TLA+ sample ('FlushBuffer => UNCHANGED RAF!vars') is a frame property but it is a single sample.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:15d584b99fab",
+   "is_noise": true,
+   "label": "Mixed checks on identifiers containing `all`",
+   "summary": "Unrelated checks sharing the token `all`: visibility-map flags, universal quantification over a collection, token-list decomposition lemmas, empty-list guards, mutually exclusive tag options.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the generic token `all`; at most 4/15 are universally quantified collection checks.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:15d5dbe285c8",
+   "is_noise": true,
+   "label": "Mixed checks on identifiers containing `set`",
+   "summary": "Unrelated checks sharing the token `set` in different senses: is-set flags, set data-structure lemmas, key sets, a NotSet sentinel, a TLA+ export clause.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the generic token `set` (verb, flag and data structure).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:16f54739b6e6",
+   "is_noise": true,
+   "label": "Noise: identifier-abstracted string-equality guards with no common shape",
+   "summary": "Identifier-abstracted Go guards with differing shapes (negated calls, comparisons with string literals, field equality); top_vars (name, tenant, service, codec, oid) point to unrelated subjects.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "The abstracted samples share neither a shape nor a subject, and the leading token is the generic `name`. `tenant` appears only as a name token, so nothing supports a tenant-isolation reading.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:179784cd66a5",
+   "is_noise": false,
+   "label": "JS/TS runtime type guards: value must be an object, string or number of expected shape",
+   "summary": "typeof-based guards rejecting values that are not a non-null object, a string, or a finite/positive number before use (parsed JSON, snapshots, config keys).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input type/shape validation; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:17a38c5109e3",
+   "is_noise": true,
+   "label": "Mixed: Zig @sizeOf/@alignOf layout asserts and vault balanceOf test assertions",
+   "summary": "Two unrelated groups joined by the token `Of`: comptime memory-layout asserts (7/15) and ERC-4626/7540 vault balance and supply test assertions (6/15).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: no common theme. Two samples (`assertEq(vault.totalSupply(), _sumActors(vault.balanceOf))` and the ALICE + BOB variant) do state supply = sum of balances, but 2/15 is far below the bar for ledger.conserved_total_supply.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1bd76a5ede9a",
+   "is_noise": false,
+   "label": "Compile-time type-shape assertions (Zig @typeInfo is int/enum/struct/unsigned/packed)",
+   "summary": "Comptime assertions that a generic type parameter is an integer, enum, struct, unsigned or packed layout, plus a few DuckDB info-type tag checks.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: type-kind checks on generic parameters; states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1c5d84925824",
+   "is_noise": false,
+   "label": "JavaScript object own-property presence/absence and prototype checks",
+   "summary": "TypeScript guards using Object.hasOwn / hasOwnProperty to require that a key exists in an object map, or is not already defined in it, plus fast-check expectations about an object's prototype and own property names.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: key-membership checks on in-memory JavaScript objects (8 of 15) and test expectations on prototypes; not index-to-primary-record integrity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1dc9a6e4a637",
+   "is_noise": false,
+   "label": "Java string field must equal the expected constant (type/alg/action/operator)",
+   "summary": "Keycloak, SuperTokens and Kafka guards that throw when a protocol or request field (typ, alg, credential type, action, tag) does not equal the expected literal, or when two strings that must agree differ.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "security",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: expected-value validation of request fields; the one API-key comparison is authentication, not a privilege bound.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1dd30423bbb7",
+   "is_noise": false,
+   "label": "Split string has the expected number of parts",
+   "summary": "After splitting a string on a separator, the number of parts must equal (or be at least / at most) the count the format requires.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input-format parsing checks on the length of a split result; no canonical invariant is about string formats.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1dd606f29f49",
+   "is_noise": false,
+   "label": "Path length and last path element stay within fixed bounds (trie nibbles, cuckoo path)",
+   "summary": "Checks that a path's length is positive and within a fixed maximum (64 nibbles in reth tries) and, in Verus loop invariants, that the last path element's row/column and hash slot are in range.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Data-structure bound checks on trie and cuckoo-hash paths. Not a capacity quota over allocated slots and no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:1ea4b01f16bc",
+   "is_noise": false,
+   "label": "Numeric bound checks: quantities vs totals (MathBN) and integer-width overflow limits",
+   "summary": "Numeric values are checked against bounds: delivered or reserved quantities must be positive and not exceed totals (medusa MathBN comparisons), and integers must fit machine-width limits (math.MaxInt32, MaxUint32, MaxInt64).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "allocation"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Generic numeric range checks from two unrelated sources (order-fulfilment quantities and integer conversion overflow). Only one sample (`MathBN.lt(remainingReservationQuantity, 0)`) touches reservations and none states available + reserved + consumed = total, a capacity quota or an account balance.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2132c8faad49",
+   "is_noise": true,
+   "label": "Mixed checks on variables named `current`",
+   "summary": "Unrelated checks sharing the token `current`: refcount positive, current thread is main, current language, borrow-rate equality, a few revision/epoch/clock staleness guards, a nonce equality, a no-self-wrap rule.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the generic token `current`. Only 5/15 compare a revision, epoch, clock or nonce with the current one, too few for a theme or for a consensus/replay-protection link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2240171fd20d",
+   "is_noise": false,
+   "label": "User permission and account-state guards (canManage/canView, enabled, entity level)",
+   "summary": "Guards in auth code that the caller may act on a user (Keycloak canManage, canViewUser, canImpersonate, canDelegate), that a user is enabled, or that the user's entity level is high enough; mixed with user-id/email argument checks.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to auth.no_privilege_escalation: at most 8 of 15 are authorization checks (6 `canX(user)` gates and 2 entity-level comparisons such as `user_entity < filter_entity`), under the 9-of-15 bar, and the `canX` gates do not themselves state a role or tenant ceiling. The remaining samples are argument-combination and account-state checks. Borderline coherent (about 9 of 15 fit the summary).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:23e62dec1318",
+   "is_noise": false,
+   "label": "Generic numeric bound comparisons (a <= b; parameter must be positive or in range)",
+   "summary": "Assertions, lemma postconditions and config guards that one numeric value does not exceed another, or that a parameter is positive / inside a fixed range. Subjects are unrelated (parser offsets, arithmetic lemmas, argon2 and lifetime settings).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic <= comparisons with no shared domain; none states a canonical invariant. Kept as non-noise because every sample is a numeric bound.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:252ada0927e5",
+   "is_noise": false,
+   "label": "Lengths of paired collections must match, or length equals an expected count",
+   "summary": "Samples assert that two collections have equal length (arguments vs parameters, clauses vs spans, type parameters before and after a transformation) or that a length equals a counter.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length-consistency assertions between parallel structures; no canonical invariant concerns arity or length equality.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:261a82a0447f",
+   "is_noise": false,
+   "label": "Batch or message size is positive and within its configured limit",
+   "summary": "Assertions and guards that a batch size (or blob / page-list size) is greater than zero and does not exceed its limit or maximum.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: size-limit checks on batches; not a token bucket, bookings capacity or hold-within-balance.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:268fcc8c26cf",
+   "is_noise": false,
+   "label": "Required string value must not be blank",
+   "summary": "Java guards (Keycloak, Kafka) that throw when a required string argument or configuration value is null, empty or whitespace (isBlank); true of 14 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: null/blank checks, which the instructions exclude as instances of any canonical invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:26befb55783d",
+   "is_noise": true,
+   "label": "Mixed predicates sharing the token node (TLA+ Node sets and C/Rust tree nodes)",
+   "summary": "TLA+ type invariants, safety and liveness formulas over a set of distributed Nodes, mixed with Postgres and Verus assertions about parse-tree or linked-list node pointers.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: node means a distributed process in the 8 TLA+ samples and a tree/list node in the 7 C/Rust/TypeScript samples; neither half reaches two thirds and the properties differ within each half (type invariants, a liveness formula, an action definition, pointer equalities).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:26e492bd4b5e",
+   "is_noise": true,
+   "label": "Noise: unrelated checks that share the token `block`",
+   "summary": "Memory-context blocks, tar block sizes, DuckDB block ids, TLA+ ledger block validation, PEM blocks, compiler basic blocks and Prefect blocks.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "The token `block` denotes a different object in nearly every sample; one `DecodeBlock(EncodeBlock(s)) == s` round-trip sample does not make a theme.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:292f6ca28711",
+   "is_noise": true,
+   "label": "Mixed checks on identifiers containing `next`",
+   "summary": "Unrelated checks sharing the token `next`: Postgres next-xid validity assertions, iterator `.next()` results, TLA+/Verus next-state relations, and a few next-position ordering guards.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: `next` is used in four different senses (next transaction id, iterator advance, transition relation, next offset); no summary covers two thirds of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:294557863651",
+   "is_noise": false,
+   "label": "Dafny sequence preconditions: index or count within Length(s)",
+   "summary": "All samples are requires-clauses keeping an index or element count within the length of a sequence (0 <= i < Length(s), n <= Length(s)).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: index-in-bounds preconditions of a sequence library.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:29cc08e14bf5",
+   "is_noise": true,
+   "label": "Mixed equality assertions and TLA+ invariant definitions",
+   "summary": "Generic `==` assertions over unrelated subjects (backend type, string length, eval results, return type), four decoded-equals-original property tests and two TLA+ invariant definitions.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: the only shared trait is an equality operator. The decode round-trip tests are 4/15, far below a coherent majority and below the bar for storage.codec_roundtrip_and_wal.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2b05742b6502",
+   "is_noise": true,
+   "label": "Mixed checks on identifiers containing `code`",
+   "summary": "Unrelated checks sharing the token `code`: Unicode code-unit sequence lemmas, PKCE code-challenge method, currency and country codes, a verification code, a char code, an exit code, code alignment.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: `code` is used in at least six unrelated senses; the largest groups have 3 samples each.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2b7990a73ffc",
+   "is_noise": false,
+   "label": "Dafny/Verus postconditions: algebraic identities of set and sequence operations",
+   "summary": "Postconditions equating two expressions over Union/Intersection/Difference/Card and Take/Drop/Append: commutativity, idempotence, cancellation and cardinality identities, plus one escape/unescape round trip.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: library algebra lemmas, not system invariants; only 1 of 15 is a codec round trip. Hint is approximate (cardinality identities are Conserved, others are commutativity/idempotence/cancellation laws).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2d6f5a9d9af1",
+   "is_noise": true,
+   "label": "Noise: unrelated checks sharing only the token `params`",
+   "summary": "Dafny compiler type-parameter sequence length equalities (4 of 12), Dafny requires clauses for folds, and unrelated parameter guards from Postgres and TypeScript.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Grab-bag on the token `params`: the largest sub-theme (equal lengths of type-parameter sequences) covers 4 or 5 of 12 and the rest have nothing in common.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:2e520f43e4bd",
+   "is_noise": false,
+   "label": "Dafny/Verus lemma postconditions: small integer-arithmetic facts (mod, pow2, div)",
+   "summary": "Postconditions of Dafny and Verus lemmas, mostly small integer-arithmetic facts: divisibility and mod results, distributivity, pow2(0) == 1, x / 1 == x, encoded length divisible by 4.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: mathematical lemma postconditions, not properties of a ledger or state machine. Conserved is the nearest hint only because the samples are equalities between expressions; none is a conservation law.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2ee96804260f",
+   "is_noise": false,
+   "label": "URL scheme must be in the allowed set (typically http/https)",
+   "summary": "Guards rejecting URLs or connection strings whose scheme is not one of the supported values, most often requiring https or one of http/https.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "networking",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: allowed-scheme validation; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:2f1f6cfb0140",
+   "is_noise": false,
+   "label": "Mode value must be an expected or supported mode",
+   "summary": "Assertions and guards comparing a mode variable with one or more expected enum or string values (processing mode, caching mode, allocation mode, print mode), including two file-type checks on stat.mode.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: enum/option checks on unrelated mode settings; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:310bb596d690",
+   "is_noise": false,
+   "label": "ERC721 Certora rules: only the targeted tokenId's owner/approval may change",
+   "summary": "9 of 14 samples are per-function rules asserting that if another token's owner or approval changed during approve/mint/burn/transfer, that token is the one the call targeted; the rest are owner/approval consistency invariants.",
+   "structural_hint": "Frame",
+   "domain_hints": [
+    "ledger",
+    "formal"
+   ],
+   "canonical_invariant_id": "core.frame_isolation",
+   "rationale": "Samples 4-12 (9 of the 14 shown, which are all members) are Certora rules for approve, burn, mint, safeMint, transferFrom and safeTransferFrom of the form 'state at otherTokenId differs from before => otherTokenId == tokenId'. Each states on its own that the transition mutates only the key in the action's footprint (the targeted tokenId) and leaves every other key's owner/approval unchanged, which is the frame property in contrapositive form. Examples: 'rule burn: assert unsafeOwnerOf(otherTokenId) != otherOwnerBefore => otherTokenId == tokenId'; 'rule approve: assert unsafeGetApproved(otherTokenId) != otherApprovalBefore => otherTokenId == tokenId'; 'rule transferFrom: assert unsafeOwnerOf(otherTokenId) != otherOwnerBefore => otherTokenId == tokenId'. Not counted: sample 1 (ownerOf equals expected owner in a test), samples 2-3 (notMintedUnset, ownerHasBalance state invariants), samples 13-14 (unsafe accessor consistency).",
+   "supporting_samples": 9,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:312b8abb9d54",
+   "is_noise": false,
+   "label": "Count must equal an expected value (often exactly one) or meet a minimum",
+   "summary": "Checks that a count equals an exact expected number (commonly 1), matches another computed count, or is at least 2; includes test expectations and a loop invariant on counts.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: assorted count comparisons including test-fixture values. One sample (reads_busy.count() + reads_done.count() == reads.executing()) is a conservation-style equality but it is a single sample.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:3603f1603e73",
+   "is_noise": false,
+   "label": "Sway codegen byte offsets: fit the immediate width, 8-byte aligned, match position",
+   "summary": "Sway code-generation assertions on byte offsets: the offset fits the instruction's immediate width (12, 18 or 24 bits), is a multiple of 8, and agrees with the computed position or bytecode length.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: compiler-internal layout checks from one code generator; no canonical invariant covers instruction encoding limits or alignment.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:36781b09ffc8",
+   "is_noise": false,
+   "label": "Operation requires the state machine to be in a specific state",
+   "summary": "Guards and assertions that an object's state field equals (or differs from) a named lifecycle state before an operation: Kafka transaction and coordinator states, task RUNNING, raft node not leader, process executed / recovering. Three samples are flag assertions and two are test expectations of a proposal state.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "workflow",
+    "consensus"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to workflow.terminal_and_legal_transitions: only 5 samples are clearly guards on which state an operation may start from (the four Kafka TransactionState guards and 'if r.state == StateLeader { panic }'). The other state checks are bare preconditions or test-fixture value checks ('assert_eq!(proposal.state, ProposalState::Defeated)'), and no sample shows a transition or a terminal state being absorbing. Below 9 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:37560925dc8b",
+   "is_noise": false,
+   "label": "Value must not exceed a declared maximum; max-type config parameters must be positive",
+   "summary": "Samples assert value <= some maximum (INT_MAX/2, MaxHeapTuplesPerPage, maxAssets, maxShares, u32::MAX) or reject non-positive max* configuration values.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic upper-bound checks; the maxAssets/maxShares pair (2 of 15) are vault limits, not holds-within-balance or slippage bounds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:3762b8deefc8",
+   "is_noise": false,
+   "label": "Dafny set axioms: membership characterisation of union, intersection, difference, subset",
+   "summary": "All samples are postconditions defining IsMember for set operations (Union, Intersection, Difference, UnionOne) or defining Subset/Equal/Disjoint through membership.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: axioms of a set library, not a system-state referential-integrity property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:39064bb7960c",
+   "is_noise": false,
+   "label": "Count must not exceed its configured maximum",
+   "summary": "Assertions and guards that a count (contestants, scans, bookings, model calls, password requests, blobs, backoff attempts) stays at or below a max constant or limit; true of 10 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic count-versus-max checks. Two or three samples resemble quotas or attempt limits, but none shows a token bucket, a bookings capacity or pending holds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:39fa91398625",
+   "is_noise": false,
+   "label": "RPC request validation: request non-nil and required fields non-empty / non-zero",
+   "summary": "Go service handlers rejecting a nil request or one whose required id, name, content or key fields are zero or empty.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "networking"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: null/required-field validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:3d8f4fd9149a",
+   "is_noise": false,
+   "label": "Block/header size equals the expected layout size or stays within the size limit",
+   "summary": "Assertions and guards on storage block and ledger header sizes: a size equals the expected struct or header size, or does not exceed the block size or a maximum (10 of 15); the rest assert a block's type, address or checksum.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: on-disk layout size checks; not a codec round-trip or append-only-log property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:3e2c54e7eb3c",
+   "is_noise": true,
+   "label": "Unrelated checks that mention an 'entry' or 'batch'",
+   "summary": "Catalog-entry assertions, entry-type tags, parser delimiters, class-instance checks and two producer/leader-epoch comparisons; the only common element is the word entry/batch.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token 'entry'. Only 2 of 15 (producerEpoch, partitionLeaderEpoch) concern epochs, far too few for a consensus theme.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:3ef8b05a3dfe",
+   "is_noise": false,
+   "label": "ID membership preconditions: id must be registered, or must not already be present",
+   "summary": "Samples test whether an id (task, broker, peer, member, transaction) is contained in a registry: about half require it to be present, half reject it when already present.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general",
+    "consensus"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: mixed-polarity membership checks. Neither index-to-primary integrity nor exclusive ownership; only about 3 samples are 'not already assigned'.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:40ecc9ab60ec",
+   "is_noise": true,
+   "label": "Unrelated checks that mention a 'target'",
+   "summary": "WAL segment equalities, dynamic casts, driver/target-id checks, a height comparison, a rate lower bound and abstract identity shapes, sharing only the word target.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token 'target'; at most 6 of 15 are 'target equals expected' and they concern unrelated things.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:41442da6d76d",
+   "is_noise": false,
+   "label": "Nomad RPC handlers require the ACL to allow the operation on the request namespace",
+   "summary": "Identifier-abstracted Go guards from hashicorp/nomad; by shape and top tokens (acl, allow, namespace, op) 11/13 reject a request unless an ACL allow-check on the request's namespace and capability succeeds.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked. The nearest canonical is auth.no_privilege_escalation, but that states that the privilege assignment stays within a ceiling (effective subset of ceiling), whereas these are per-request access checks, and the samples are abstracted (`not (!v1.v2(v3.v4(), v5.v6))`) so nothing beyond the allow-call shape can be confirmed. Left null under the when-in-doubt rule. Hard call.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:43c6ca212f13",
+   "is_noise": false,
+   "label": "Task staleness checks: task stamp/attempt must match current workflow/activity state",
+   "summary": "Most samples reject a queued task unless it matches the current mutable state it refers to: equal Stamp, equal attempt, activity not paused, operation in the expected state.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "workflow"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: stale-task rejection by stamp equality. Considered workflow.terminal_and_legal_transitions and core.idempotent_action, but the samples state neither legal state edges nor idempotence.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:44036d306e60",
+   "is_noise": false,
+   "label": "Dafny requires clauses: argument is a member of a collection; some `<` preconditions",
+   "summary": "Dafny `requires` clauses, mostly lambda preconditions restricting the argument to elements of the collection being traversed (`e in arguments => e.Fold(...)`), plus a few strict-ordering preconditions such as `x < y`.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "formal",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Proof-engineering preconditions (largely to justify recursion over AST children); no system invariant is stated. Borderline coherent: 10 of 15 are membership preconditions, the other 5 are numeric or sub-term `<` preconditions.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:4507dcecb91b",
+   "is_noise": false,
+   "label": "OAuth/OIDC client validation: client exists, client id matches, redirect URI allowed",
+   "summary": "Guards in Keycloak, Hydra and Cal.com that the referenced OAuth client exists or is local, that the client id in the request matches the flow's client, and that the redirect URI belongs to the client's registered URIs or trusted domains.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: request validation against client registration; does not state a privilege ceiling, tenant isolation or revocation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:450bd7ca017e",
+   "is_noise": false,
+   "label": "OpenZeppelin Certora rules: call succeeds iff precondition; on success the effect holds",
+   "summary": "Certora rules for OpenZeppelin contracts of the form `success <=> precondition` (caller is admin, not paused, deque not full or not empty) or `success => effect` (owner or admin replaced, pending owner cleared, nonce incremented).",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "auth",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: the rules share a form but cover different properties (owner/admin handover 5, role-admin gating 2, deque bounds 5, pause/initialize 2, nonce 1), so no single canonical invariant reaches 9 of 15. `nonceAfter == nonceBefore + 1` is one sample, not enough for discovered.replay_protection. The hint is the plurality reading (a single owner/admin slot) and is a loose fit.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:463c426816d0",
+   "is_noise": true,
+   "label": "Generic 'actual equals expected' checks",
+   "summary": "Mostly test-oracle equalities (assert_eq!, expect(...).toBe) and a few runtime guards comparing a computed value with something named `expected`; subjects are unrelated (type signatures, storage roots, shrink lists, CSRF token, circuit-breaker state, result counts).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the identifier `expected`; the compared quantities have nothing in common and none of the ten structural patterns fits. If it were kept, the only accurate label would be 'actual value equals expected value (mostly test assertions)'.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:46cbbe1b022d",
+   "is_noise": false,
+   "label": "Role access-control guards: caller may view/manage/map the role; reserved roles protected",
+   "summary": "Keycloak and OpenZeppelin checks around roles: the caller must be allowed to view, manage or map the role or must hold it, reserved role ids (ADMIN/PUBLIC) cannot be targeted, and role ids/names must be unique. Two Certora invariants state default-admin consistency and uniqueness.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to auth.no_privilege_escalation: only 5/15 are caller-permission guards on a privileged action (`if (!canManage(role)) throw`, `if (!hasRole(role, account)) revert`); the others are reserved-id, uniqueness and storage checks, and two shapes are abstracted. Below the 9/15 bar.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:47164968befe",
+   "is_noise": false,
+   "label": "Collection length must not exceed a configured maximum",
+   "summary": "Guards and asserts that the number of elements (blocks, hashes, proof nodes, addresses, text runes) is at most a named maximum constant (15/15).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input/collection size limits. These are not allocation capacity with disjoint bookings and not rate-limiter token counts.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:478a2a455fcf",
+   "is_noise": false,
+   "label": "Schema object must be of the required kind or type",
+   "summary": "Guards that a schema value has the expected type (Kafka Connect schema type), carries a required capability (expression, JSON IR, standard validate), or is not a disallowed kind (list/search resource, definitions). A few pydantic checks on schema refs and options differ.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: schema kind validation; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:47e604ee8e5e",
+   "is_noise": false,
+   "label": "Size of a message, payload or container must not exceed its configured maximum",
+   "summary": "Body, payload, response or container sizes are checked against a maximum (12/15), and three configured maxima are checked to be positive.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "networking",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: message/buffer size limits, not allocation quotas with disjoint bookings and not token-bucket levels.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:4943b059b1ce",
+   "is_noise": false,
+   "label": "Lean theorems on a quorum-open protocol: commit preserved, unique opener, log monotonic",
+   "summary": "Ten of 14 samples are Lean theorem statements from CCF about a quorum-based open protocol: commit is preserved across quorum open and gossip, the quorum opener is unique, and a node's committed log is monotonic; half of them are existence 'witness' theorems. Four samples are unrelated Java config-validity guards.",
+   "structural_hint": "Monotonic",
+   "domain_hints": [
+    "consensus",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: the theorems split across three different properties (commit preservation 5, opener uniqueness 3, committed-log monotonicity 2), five of the ten are non-vacuity witnesses rather than the property itself, and every statement is truncated at 200 characters so the conclusions cannot be read. Neither consensus.quorum_agreement nor consensus.kondo_regular_invariants is stated by 9 of the 14 samples. The hint is judged from theorem names only.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:4a6b1afa0ec5",
+   "is_noise": false,
+   "label": "Operator / op code equals the expected kind",
+   "summary": "Assertions and guards that an `op` value is the expected operator kind (RE2 regexp op, set operation, storage patch op, comparison operator) before code specific to that kind runs.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Expected-kind checks (11 of 15). `storage.AddOp` / `storage.RemoveOp` are OPA patch-operation kinds, not a storage integrity property; no canonical invariant is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:4afd645b425f",
+   "is_noise": true,
+   "label": "Noise: assorted Postgres assertions plus bare `>` comparison macros",
+   "summary": "Node-type IsA checks, flag-bit tests, a bitmapset subset check and several unrelated greater-than comparisons (key numbers, test macro bodies, one epoch ordering test).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Six of 13 are > comparisons with unrelated operands and the rest are miscellaneous Postgres sanity asserts; no theme reaches two thirds. The lone `assertGt(epoch2, epoch1)` is a test value check, not epoch monotonicity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:4bc3b85c6103",
+   "is_noise": false,
+   "label": "Node ID validation: no duplicate registration or vote, not the local node, known, in range",
+   "summary": "Checks on node identifiers in cluster and consensus code: a node ID is not already registered or recorded as a voter, differs from the local node, is known, and is non-negative.",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "consensus",
+    "networking"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to consensus.quorum_agreement: only the two Kafka guards (`epochElection().isGrantedVoter(remoteNodeId)`, `isRejectedVoter`) relate to elections, and they reject a repeated vote record rather than state quorum intersection or one leader per term. Mixed properties (uniqueness or distinctness 8, existence 2, range 3 of 13); the hint is the plurality and the cluster is borderline coherent.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:4bf7d053f0ad",
+   "is_noise": false,
+   "label": "Arithmetic lemma postconditions: result is >= 0, remainder lies in [0, m)",
+   "summary": "Postconditions of Verus and Dafny arithmetic lemmas stating that a result is non-negative or that a remainder lies in [0, m); three samples only use 0 <= i < n as a quantifier range.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: non-negativity and range facts about mod and multiplication in lemma libraries, not account balances, so ledger.non_negative_balances does not apply.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:50cab30f676a",
+   "is_noise": false,
+   "label": "Per-index properties over sequences/enumerable sets: elements bounded below or distinct",
+   "summary": "Clauses quantified over valid indices i < Length(): every element At(i) is bounded below by a value (5 samples), elements at distinct indices are distinct (4 samples), or two sequences agree element-wise.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: element-wise library specifications. The 4 atUniqueness invariants are set-element uniqueness, not resource ownership, and are under 9 in any case.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:514c1fd870d2",
+   "is_noise": false,
+   "label": "Membership checks: required key present in a mapping, or value in an allowed set",
+   "summary": "Python/TypeScript `in` tests: a required key or label must be present in a dict or header (CCF COSE labels, profile keys, guards), or an option value must be one of a literal list; two samples reject a forbidden member instead.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: dictionary-key presence and allowed-option checks; no index-to-primary-record or revocation property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:51abee0e5046",
+   "is_noise": false,
+   "label": "Option-combination guards: mutually exclusive flags, or a flag that requires another",
+   "summary": "Guards rejecting invalid combinations of boolean options: two options that cannot be used together (branch and rev, failover and physical slot) or an enabled option whose prerequisite is missing (IdP-initiated login without ACS URLs, managed inventory without stock location).",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: configuration/argument compatibility checks; no canonical property. Samples split evenly between mutual exclusion (6) and requires-implication (6).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:51b194e35902",
+   "is_noise": true,
+   "label": "Noise: assorted Dafny/Verus `requires` clauses with no common predicate",
+   "summary": "Preconditions from unrelated lemmas: tuple-kind predicates, Base64 character checks, increasing sequences, modular-arithmetic equalities and plain argument equalities.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the `requires` keyword; the predicates share no subject and no structural pattern.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:52075724f58d",
+   "is_noise": false,
+   "label": "Postgres assertions that a pointer field is non-NULL before use",
+   "summary": "All 15 samples are Assert(ptr != NULL) on a struct field (connection, sink state, plan, memory context).",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: null checks are explicitly not instances of a canonical invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:52ddac67da8b",
+   "is_noise": false,
+   "label": "Name validation: well-formed identifier and no clash with an existing name",
+   "summary": "Guards on a name argument: about 6 of 15 reject malformed names (illegal characters, not a valid identifier) and about 5 reject a name that duplicates or equals another name; the remaining 4 are unrelated spec or test clauses mentioning `name`.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: name-format and duplicate-name checks do not state any canonical invariant. Borderline noise: two sub-themes (format 6, clash 5) joined by the token `name`; kept as non-noise because together they cover 11 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:535a1234d300",
+   "is_noise": false,
+   "label": "Value length is within a maximum, non-empty, or equal to an expected length",
+   "summary": "Guards on len(value): upper limits (32, 100, 128, a configured maximum), non-emptiness, and exact expected lengths.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Length validation of inputs; no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:54403193d075",
+   "is_noise": true,
+   "label": "Mixed checks sharing the token min (lower bounds, test expectations, Min function)",
+   "summary": "Assorted samples mentioning a minimum: a few lower-bound guards, fast-check test expectations on derived min constraints, heap-minimum assertions, Dafny Min function postconditions and an INT_MIN overflow check.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token min. Only 5 of 15 are value-at-least-minimum guards; 4 are test-fixture value checks, 2 specify a Min function, 2 concern a heap minimum.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:56adea3fe16f",
+   "is_noise": false,
+   "label": "Value must not exceed a configured maximum or limit",
+   "summary": "Guards and assertions that a numeric value (slot number, TTL, fee, call count, learner count, expiry, in-flight requests) is below or at most a max constant or configured cap; true of 12 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic upper-bound checks across unrelated quantities; none is a token bucket, slippage/rollout bound, bookings capacity or hold-within-balance.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:59a8752e695b",
+   "is_noise": false,
+   "label": "TLA+ type invariants (TypeOK) and safety predicates over process/pc state variables",
+   "summary": "Named TLA+ state predicates from tlaplus/Examples: mostly TypeOK-style invariants saying each spec variable ranges over its declared set, plus a few safety properties (mutual exclusion, commit consistency, validity).",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "formal",
+    "consensus"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: 9 of 15 are type-membership invariants (variable in declared set), which no canonical invariant states. Only 2 samples state mutual exclusion and 1 commit consistency, far short of 9 for core.exclusive_ownership or consensus.quorum_agreement.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:5befc2558b98",
+   "is_noise": false,
+   "label": "Keycloak: token, session or request client id must equal the authenticated client's id",
+   "summary": "Guards requiring that the client id recorded in a token, client session, credential offer or request (issuedFor, clientId) equals the id of the client presenting it.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: client-binding equality checks on a request; they state neither a privilege ceiling over roles (auth.no_privilege_escalation) nor that other tenants' state is left untouched (auth.tenant_isolation).",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:5c4fa893074c",
+   "is_noise": true,
+   "label": "Mixed checks sharing `to`/`value` (ERC-20 call-success guards plus IR value equalities)",
+   "summary": "Eight of fourteen samples revert unless an ERC-20 style transfer/approve call succeeds or is permitted; the rest are Sway IR value-equality assertions, a radix string round-trip check, a Certora tryGet rule and an abstracted Python shape.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise by the two-thirds rule: the transfer-call-must-succeed group is 8/14 (57%) and fits none of the structural patterns; the other samples are unrelated and joined only by the tokens `to`/`value`.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:5de308b8f687",
+   "is_noise": false,
+   "label": "Expiry and timeout checks: current time must not be past the expiry or deadline",
+   "summary": "Guards rejecting expired tokens, sessions, cache entries and requests (expires_at before now, elapsed time over timeout), plus a few timestamp ordering and presence checks.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: expiry is not revocation (auth.capability_revocation), and these are point-in-time deadline comparisons rather than a canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6106bf7a27ee",
+   "is_noise": false,
+   "label": "Timestamps lie in the valid range and respect ordering against current/max time",
+   "summary": "TigerBeetle assertions that timestamps pass TimestampRange.valid and that new timestamps exceed the current maximum, plus time-gated guards in SPL governance and reth (voting time ended, fork active at timestamp, not expired).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "ledger",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Timestamp validity and time-gate checks. Only 2 samples (`transfer.timestamp > self.current.timestamp_max`, `expiry.timestamp > self.current.timestamp_max`) express strictly increasing timestamps, and no canonical invariant covers timestamp ranges; the `voting` samples are time gates, not quorum properties.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:61a0fa4408e5",
+   "is_noise": false,
+   "label": "Count must not exceed a small constant (no violations, at most one, iteration cap)",
+   "summary": "Guards of the form `count > N -> error`: a tally of mismatches or inconsistencies must be zero, at most one item may match, or an iteration/retry counter must stay under a cap (14/14).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic upper bounds on counters; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:636e5aa09a12",
+   "is_noise": false,
+   "label": "Index within element count; collection length equals declared count",
+   "summary": "Assertions and guards that an index is below the element count, or that a collection's length equals the expected block/component count.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: index and count bounds checks.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:63d2d61bf2eb",
+   "is_noise": false,
+   "label": "Config-driven validation: enforced policy flags and incompatible option combinations",
+   "summary": "Guards that consult a configuration object and reject a request or setup that conflicts with it: vcluster options that cannot be enabled together or are unsupported, and Hydra/Keycloak checks enforced only when a config flag or strategy demands them (PKCE, scope strategy, allowed realm).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: configuration-consistency and config-gated policy checks. Only two samples apply an OAuth scope strategy (requested scope within the client's scopes), far below 9. Borderline noise: two sub-themes (option combinations, config-gated policy) joined by `config`; kept because together they cover about 11 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:65739297fa53",
+   "is_noise": false,
+   "label": "Certora rules relating a value before and after a call (unchanged or exact delta)",
+   "summary": "Certora rule assertions comparing pre-call and post-call values: the readable ones assert a value is unchanged (atBefore == atAfter, delayBefore == delayAfter); the identifier-abstracted ones have the shape after == before +/- amount or implications between such equalities. One sample is an unrelated expiry guard.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal",
+    "ledger"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: only 3 readable samples state an unchanged-value (frame) property and 1 a sticky flag; the 10 identifier-abstracted shapes cannot be verified as frame isolation or balance conservation, so the 9/15 bar is not met for core.frame_isolation or any ledger invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6575c31f3656",
+   "is_noise": false,
+   "label": "Block-number range and ordering checks (from <= to, <= finish/max, checkpoints agree)",
+   "summary": "reth guards that a block number lies within the expected range (not below the lowest available, not above pivot/finish/max, from <= to), or that stage checkpoints refer to the same block number.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "storage",
+    "consensus"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: range and ordering checks on block numbers (10/15 bounds, 4/15 equalities). Only one sample (`if block.number != self.next()`) states sequential growth, so no append-only-log link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:659b191fdbbc",
+   "is_noise": false,
+   "label": "Nesting/recursion depth must not exceed a maximum depth",
+   "summary": "All 12 samples reject a depth value that exceeds (or reaches) a configured maximum depth for delegation chains, expressions, filters, directories or nested bundles.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: recursion/nesting limits; one delegation-chain depth check does not make it a privilege-ceiling cluster.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:6662a3469304",
+   "is_noise": false,
+   "label": "Sway IR assertions: a value has the expected type (ptr, uint64, uint8, bool)",
+   "summary": "Sway compiler IR assertions that a value's type is the expected one: a pointer, uint64, uint8 or bool, or a pointee type equal to the item's type.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: compiler-internal type checks from one code generator. Bounded is used in the sense of a value restricted to an allowed kind.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:68aa00eac305",
+   "is_noise": true,
+   "label": "Mixed checks on byte buffers (`bytes`)",
+   "summary": "Unrelated checks sharing the token `bytes`: about seven byte-slice equality comparisons (mostly identifier-abstracted), positive byte counts, a specific byte value at an offset, a wire-type check and a type-size equality.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token `bytes`; the largest sub-group (byte-slice equality, 7/15) is under half and its meaning is not recoverable from the abstracted shapes.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6a570fe1fd87",
+   "is_noise": false,
+   "label": "Collected list of offending items must be empty (or hold at most one entry)",
+   "summary": "Validation code throws when a collected list (collisions, failing, invalid codecs, overlap, unsent, unused symbols) is non-empty, or when more than one record matches; two samples are other length conditions.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: upper bounds on the length of validation leftovers (13/15); no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6ad4af602f70",
+   "is_noise": false,
+   "label": "Block hash/number must match the expected or stored block (reth)",
+   "summary": "Guards and assertions that a block's hash equals the expected hash, that the hash stored for a block number equals a given anchor hash, or that a block looked up by hash has the expected number.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "consensus",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: hash-equality validation of blocks; only about 4 samples compare a hash/number lookup with stored data, below threshold for storage.secondary_index_referential, and none states a consensus agreement property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6c52e83a5661",
+   "is_noise": true,
+   "label": "Mixed assertions sharing only a variable named result",
+   "summary": "Unrelated assertions and postconditions on values called result: tuple counts, type equality, query state, positivity, null checks and Verus ensures clauses.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together only by the generic token result. The properties differ per sample (equality to an expected value, lower bound, upper bound, type match, null), with no shared subject or structural pattern.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6d1f893531be",
+   "is_noise": false,
+   "label": "Compiler IR verifier: operand/result type must be the required kind (ptr, uint, b256)",
+   "summary": "Sway IR verification guards and assertions that instruction arguments and results have the required type kind (pointer, integer, b256, struct, aggregate) or that two types are equal. Three samples (TigerBeetle context.action, a Go context deadline) are unrelated.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: type-kind checks in a compiler; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6d8af9b2245b",
+   "is_noise": false,
+   "label": "Collection emptiness preconditions: must be non-empty, or must be empty in a given state",
+   "summary": "Most samples assert that a collection, slot, bitmap or stack is non-empty before use, or that it is empty when a state requires it; two compare a group state with an EMPTY enum value.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: emptiness/size preconditions with mixed polarity; no canonical invariant is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6f98cf67a0a0",
+   "is_noise": true,
+   "label": "Noise: unrelated predicates sharing the token `to` (ToString, toRoman, to_def_id)",
+   "summary": "Dafny ToString lambda preconditions, Roman-numeral tests, a TLA+ message filter on `m.to`, rustc `to_def_id`, and assorted guards with `To`/`to` in an identifier.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the token `to`. Two samples are round-trips (`BV24ToSeq(SeqToBV24(s)) == s`, `fromRoman(toRoman(n))`) but that is 2 of 15; nothing covers two thirds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6f98da6890ee",
+   "is_noise": false,
+   "label": "Keycloak guards: identifier or token attribute must equal the expected value",
+   "summary": "Java `.equals` guards, almost all from Keycloak, requiring that an issuer, realm, id, username/email, algorithm, token type or certificate principal matches the expected one.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: only 2/15 are realm-scoping checks (entity realm id equals the current realm); the rest are attribute equality validations, so no tenant-isolation or privilege link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:6fac0fb4107f",
+   "is_noise": false,
+   "label": "DuckDB: index/oid is not the INVALID_INDEX sentinel; batch indexes ordered",
+   "summary": "Debug assertions that a column, physical, storage or batch index has been resolved (differs from DConstants::INVALID_INDEX), plus a few batch-index ordering checks.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: sentinel-validity checks on internal indexes, not secondary-index-to-primary-record integrity; the three batch-index ordering asserts are too few for any monotonicity link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:7153d05ce37c",
+   "is_noise": false,
+   "label": "Millisecond duration/retention settings are non-negative; local retention <= retention",
+   "summary": "Mostly Kafka configuration guards that time values in milliseconds (grace, gap, timeout, wait, retention) are not negative and that local log retention does not exceed total retention.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Configuration value range checks; `log` and `retention` refer to config settings, not to append-only log growth, so storage.codec_roundtrip_and_wal is not stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:72c70958e8ea",
+   "is_noise": false,
+   "label": "Options/config argument validation: required options defined, unsupported combos rejected",
+   "summary": "Most samples validate a caller-supplied options object: a required option must be defined (apiKey, webhook_secret), an option is only valid together with another field, two options may not be combined, or an option must have a fixed value. A few are size bounds on option fields.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: argument/config validation. Hint is a weak fit (presence/dependency checks are the largest group, 6-7 of 15; the rest are bounds and exclusions).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:76509cd43456",
+   "is_noise": true,
+   "label": "Noise: unrelated checks sharing only the token `last`",
+   "summary": "Raft log last-index bounds (5), Certora rules about lastReverted (5) and assorted checks mentioning last or first (5).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Two unrelated sub-themes joined by the substring `last` (log last_index bounds versus Certora lastReverted revert conditions), each covering a third of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:7711895b21a2",
+   "is_noise": false,
+   "label": "Collection length equals the expected count or stays within a count limit",
+   "summary": "A collection's length must equal the expected element count, or must not exceed (or fall below) a count limit.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length-versus-count consistency checks on unrelated collections; the equalities compare a container with its declared size, not conserved totals.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:77b769386476",
+   "is_noise": false,
+   "label": "Count is positive, or at most one / zero outstanding",
+   "summary": "Assertions that a count is greater than zero and guards rejecting more than one (or any outstanding) item: bounds on small counters.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Generic counter bounds. The `count > 1` rejections (3 of 15) are cardinality checks on lookups, not statements that a resource has a single owner; `outstanding_proposal_count` and `unrelinquished_votes_count` are precondition checks, not quorum properties.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:783946935c05",
+   "is_noise": true,
+   "label": "Noise: assorted null / non-null precondition checks",
+   "summary": "Postgres assertions that a field is still NULL, mixed with Java guards requiring an argument to be non-null and enabled, or exactly one / at least one of two options to be set.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by null tests that point in opposite directions (must be NULL 5, must be set and satisfy another condition 6, mutually exclusive options 3, at least one of two 2). No single property or structural pattern covers two thirds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:79e13a3a53ed",
+   "is_noise": true,
+   "label": "Grab-bag of abstracted predicate shapes with no shared theme",
+   "summary": "Identifier-abstracted shapes of unrelated kinds: an addition-overflow check, negated predicate calls, field inequalities, a modulo test, bare calls. Nothing is common beyond v1/v2 placeholders.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: no one-sentence summary covers two thirds of the samples; the shapes share only anonymous placeholders (top_vars v1, v2, id).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:7aebe1a9d94c",
+   "is_noise": false,
+   "label": "String must (or must not) start with a given prefix",
+   "summary": "Guards on string prefixes: required prefixes (\"PL\", \"#\", http:// or https://, a ref prefix) and forbidden ones (leading \"-\", reserved key prefixes, double underscore); true of 12 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: string-format checks; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:7b52ff0c7a33",
+   "is_noise": false,
+   "label": "Array argument must be non-empty, or parallel arrays must have equal length",
+   "summary": "Guards rejecting null or empty arrays and lists (certs, conditions, proof values, redirect URIs) and requiring parallel arrays (targets / values / calldatas) to have matching lengths.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: argument-shape validation; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:7f13e0451faf",
+   "is_noise": false,
+   "label": "Byte buffer has the expected fixed length (keys, nonces, tags, signatures) or is non-empty",
+   "summary": "Guards and assertions on byte-slice lengths: exact sizes for keys, IVs, auth tags, signatures and revision encodings, non-empty inputs, and a maximum decoded size.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "security",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Length validation of cryptographic and encoded inputs. Rejecting a wrong length on its own is not the codec round-trip property, so storage.codec_roundtrip_and_wal is not stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:80b1f09cacb2",
+   "is_noise": false,
+   "label": "Optional (not None) argument, when supplied, must satisfy a bound or consistency check",
+   "summary": "Python guards of the form `x is not None and <violation>`: about half are numeric bounds (min/max ordering, sign, timeout exceeded); the rest require agreement with another value or forbid giving two optional arguments together.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: argument validation behind a None guard; 10 of 15 samples are identifier-abstracted and none states a canonical property. Borderline noise (only 7/15 are explicit bounds).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:818e760c58b4",
+   "is_noise": false,
+   "label": "List-valued data checks: list has the expected kind; list lengths match or are bounded",
+   "summary": "Mostly Postgres asserts that a List node has the expected element kind or that two parallel lists have equal length, plus Python/Go guards that a value is a list of acceptable length; two samples are proc-list head/tail asserts.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: type and length sanity checks, no canonical property. Borderline coherent: list-kind checks 7/15 and list-length checks 6/15 (11/15 jointly), held together largely by the token `list`.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:81efb1661ea2",
+   "is_noise": true,
+   "label": "Noise: unrelated checks sharing the token `request`",
+   "summary": "Unrelated checks on request objects: version-match guards, auth method, empty namespace, header limit, hash range, length equality, callable arguments and test assertions on vault deposit/redeem requests.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the token `request`. The largest sub-theme (stored version must equal the version in the request) is 3 of 15, so no one-sentence summary covers two thirds. The `epoch` and `version` tokens come from unrelated test and concurrency checks.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:827b9d9fcb8b",
+   "is_noise": true,
+   "label": "Mixed checks on a parameter named `input`",
+   "summary": "Null and type asserts on DuckDB vectors, argument-count equalities, input length bounds, sort/permutation postconditions and unrelated guards.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token `input`. Pure length bounds are 5/15 (8 if count equalities are included), under two thirds; the rest spans type tags, null checks, required fields and functional specs. Hard call.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8347dcd20363",
+   "is_noise": false,
+   "label": "Length bounds: at most N elements/characters (often at most one), or non-empty",
+   "summary": "Samples bound a length from above (more than one candidate/main/type argument is an error; field longer than 13/35/140/200 is rejected) or assert length > 0.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic length limits and field-format validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:849ce0cbc534",
+   "is_noise": false,
+   "label": "Range endpoints well-formed: start <= end, start != end, start >= 0",
+   "summary": "Assertions and guards that an interval's start does not exceed its end, that the range is non-empty, or that both endpoints are present and non-negative (LSNs, text positions, date ranges). Four identifier-abstracted Go shapes are consistent with endpoint comparisons by top_vars only.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: single-interval well-formedness, not disjointness between owners or a capacity quota.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:87b0ba557de6",
+   "is_noise": false,
+   "label": "Positivity assertions on counts, lengths and numeric parameters (x > 0)",
+   "summary": "Assertions that a count, length or numeric parameter is strictly positive before it is used.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic lower-bound argument checks on unrelated local variables (numslots, slen, retry); none concerns an account balance, so ledger.non_negative_balances does not apply.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8989739e0fea",
+   "is_noise": true,
+   "label": "Noise: unrelated guards sharing only the token `error`",
+   "summary": "Error-handling guards of unrelated kinds: substring 'error' in a line, error-code comparisons, error-type tests, conflicting error options, a panic-code bound.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together by the generic token `error`. The samples are control-flow error propagation of different kinds; they state no shared property and no structural pattern fits them.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8a4634163d16",
+   "is_noise": false,
+   "label": "Collection length compared with 0, 1 or 2: non-empty, empty, or at most one",
+   "summary": "Length checks against a small constant: inputs asserted non-empty, lists of problems / missing / unknown items required to be empty, and collections required to hold at most one (or two) elements.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic cardinality checks that share the len(x) > k shape; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8a76bc222de9",
+   "is_noise": false,
+   "label": "Size checks: two sizes must be equal, or a length/index must fit within a size",
+   "summary": "Assertions and guards on size values: container sizes that must match each other or an expected count, and lengths, indexes or requested amounts that must not exceed a size.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic size comparisons; the equalities are between container lengths, not conserved totals.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8a9ca2612e06",
+   "is_noise": true,
+   "label": "Mixed checks on variables named `field`",
+   "summary": "Unrelated checks sharing the token `field`: comptime field type assertions, field membership in a model, private-field access rejections in a compiler, nullable/alias checks, an enum index bound.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: `field` refers to different things (comptime struct fields, ORM model fields, privacy-checked struct fields); existence, type and visibility checks each cover at most 4/15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8b929ec78588",
+   "is_noise": true,
+   "label": "Mixed Go nil-guard checks (identifier-abstracted)",
+   "summary": "Fifteen identifier-abstracted Go guards built around nil tests: a field must be set, must be unset, both-or-neither, flag conditions, and a few bounds on an optional pointer value.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: the only shared element is the generic token `nil`; conditions are heterogeneous (presence, absence, flags, 4 bounds) and no structural pattern fits most samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:8c903d4bfa27",
+   "is_noise": true,
+   "label": "Mixed guards mentioning events (calendar event types, trace events, history events)",
+   "summary": "Unrelated checks that mention an event: trace slot limits, event-type id and permission checks, booking conflicts, history event id sequencing, replay and listener timeouts.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: the word event refers to different things in each repository (calendar event types, tracing events, workflow history events) and the checks share no property. Single samples touch sequencing or duplicate processing but nothing recurs.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9014babcf789",
+   "is_noise": true,
+   "label": "Noise: unrelated checks that share the token `file`",
+   "summary": "File-open flag masks, file-existence tests, blocks_per_file > 0 config checks, short-write detection and output-path count checks.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "No sentence is true of two thirds of the samples; the token `file` is the only link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:947eb07abea7",
+   "is_noise": true,
+   "label": "Mixed test assertions on generated `value(s)` (mostly fast-check)",
+   "summary": "Mostly fast-check self-test expectations that a list of generated or shrunk values equals an expected list, plus two duplicate-value guards, a DuckDB vector-type assertion and a Dafny postcondition.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: test-oracle equalities sharing the token `value(s)`; they assert different things (determinism, shrink order, stringify round trip, reported failures, dedupe) and no structural pattern fits most samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:94f30a9c771d",
+   "is_noise": false,
+   "label": "Solana program account checks: supplied account key must match the key stored in state",
+   "summary": "Solana SPL lending and token-swap guards requiring that an account passed to the instruction is the one recorded in program state (the reserve's lending market, liquidity supply, oracle, pool fee account, mint), or that two supplied accounts are distinct.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "security",
+    "ledger"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: account-identity validation against stored references. It is not a privilege-role check (only 2 samples involve an authority key), not secondary-index integrity and not a balance or supply property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:95dd25a41edc",
+   "is_noise": false,
+   "label": "Numeric setting within a fixed range (port, percent, ratio, hour, minute)",
+   "summary": "Guards requiring a numeric setting to lie in a fixed closed range, such as port 0..65535, percent 0..100, ratio 0..1, hour 0..23, minute 0..59.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic configuration range checks. Three samples bound a percentage to 0..100 but none is a feature-rollout percentage, a slippage minimum or a rate-limiter token count.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:96d1bf755956",
+   "is_noise": false,
+   "label": "Rust type-checker assertions: clause self type and polarity/constness as expected",
+   "summary": "Assertions in rustc-derived trait-solving code (vendored in verus) that a trait or projection predicate's self type equals the expected type and that its polarity, constness or pinnedness has the expected value.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Compiler internal consistency assertions; no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:97a60d4c38a1",
+   "is_noise": false,
+   "label": "Dafny multiset axioms: Multiplicity under union, insert, remove and update",
+   "summary": "Postconditions characterising element multiplicity in multisets: multiplicity of a union is the sum, inserting adds one, removing subtracts one, other elements are unchanged, and equality/disjointness defined via multiplicities.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: axioms of a multiset library, not a ledger or inventory conservation property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:97b1c25d6da9",
+   "is_noise": false,
+   "label": "HTTP response status code must indicate success (200 / 2xx)",
+   "summary": "Guards that fail when an HTTP or gRPC response status is not the expected success code or falls in an error range.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "networking"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: status-code checks against constants.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9836db295dec",
+   "is_noise": false,
+   "label": "DuckDB: parallel vectors of names, types and bindings have equal size",
+   "summary": "Planner/binder assertions that paired vectors (column names and types, bindings and types) have the same number of elements.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "storage",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: equal-length consistency of parallel arrays; the hint is Conserved only in the sense that two counts are equal.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:9942e8f2c457",
+   "is_noise": false,
+   "label": "String or character compared with a fixed literal (reject keyword / expect delimiter)",
+   "summary": "A string or character value is compared with a hard-coded literal, either rejecting an unsupported keyword or option (\"unlink\", 'N:M', \"blocked\", \"birds_eye\") or asserting an expected delimiter character; true of 12 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "compiler"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: miscellaneous literal comparisons from parsers and option handling; coherent by shape only.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:99ca0f473584",
+   "is_noise": false,
+   "label": "Kind/variant tag must be the expected one (expr.kind, reflect.Kind, message kind)",
+   "summary": "Each check requires a kind tag (AST/expression kind, Go reflect.Kind, message-validation kind, entry kind) to be, or not to be, a particular variant before the code proceeds.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: tag-equality checks on a discriminator; no canonical invariant is about variant tags. Bounded chosen as the fallback for field-vs-constant comparisons.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9c03365cb256",
+   "is_noise": false,
+   "label": "Caller identity checks: msg.sender must be the contract itself, owner or approved party",
+   "summary": "Solidity guards requiring the caller to be a specific address (the contract itself, the underlying token, an owner or authority) and Certora rules stating that a balance or allowance change implies a specific function selector and caller.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security",
+    "ledger"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: only 2 or 3 of 13 are clearly owner/authority role checks for auth.no_privilege_escalation ('msg.sender == v1 or v2.v3(msg.sender, address(this), msg.v4)', 'rule v1: assert v2.v3 == v4:v5(address,uint256).v3 => v6.msg.sender == v7()'), and 4 Certora rules are 'value changes only through these functions' rules for core.frame_isolation. Self-call checks such as 'require(msg.sender == address(this))' are not clearly either. Neither invariant reaches 8 of 13.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:9cbcd5a94709",
+   "is_noise": false,
+   "label": "Certora token rules: a call changes the balance only of the accounts it involves",
+   "summary": "Certora rules for mint, burn, transfer, deposit, withdraw and recover: if any other account's balance differs after the call, that account must be one of the call's participants.",
+   "structural_hint": "Frame",
+   "domain_hints": [
+    "ledger",
+    "formal"
+   ],
+   "canonical_invariant_id": "core.frame_isolation",
+   "rationale": "All 15 samples are frame conditions on token balances: for an arbitrary other account, its balance may differ after the call only if it is one of the operation's named participants, i.e. every key outside the action's touched footprint keeps its value (the contrapositive form of the frame property). Examples: 'rule transfer: assert balanceOf(other) != otherBalanceBefore => (other == holder || other == recipient)'; 'rule mint: assert balanceOf(other) != otherBalanceBefore => other == to'; 'rule recover: assert underlying.balanceOf(other) == otherUnderlyingBalanceBefore'. They do not state that the sum of balances is preserved, so ledger.conserved_total_supply is not the match.",
+   "supporting_samples": 15,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9d9856a993e4",
+   "is_noise": false,
+   "label": "Ownership authorization: the resource's userId must equal the acting user's id",
+   "summary": "Authorization guards requiring that the resource being acted on (event type, schedule, booking, webhook) belongs to the acting user, by comparing its userId with the caller's id.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: 10 of 15 are owner-equals-caller guards. They are per-user access preconditions, not statements that other tenants' state is left unchanged (auth.tenant_isolation), that privileges stay under a role ceiling (auth.no_privilege_escalation), or that a resource has at most one owner (core.exclusive_ownership). Only one sample compares a tenant id.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9dc1d3b9df56",
+   "is_noise": true,
+   "label": "Noise: postconditions and test expectations on a variable named `out`",
+   "summary": "Verus `ensures out == ...` clauses, fast-check test expectations on `out`, TLA+ InChan/OutChan type invariants and two length comparisons, sharing only the name `out`.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the token `out`. The expected-value equalities (`expect(out.numRuns).toEqual(100)`, `ensures out == x + 10`) have no property in common and fit none of the structural patterns.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9ea23bb9ecaf",
+   "is_noise": false,
+   "label": "Generic inequality assertions: two values must be distinct",
+   "summary": "Asserts that two states, indexes, page numbers or generated test values differ, or that a value is not a sentinel; mostly Postgres sanity checks and property-test assertions with no shared domain.",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic != assertions. Exclusive is used only in the weak sense of distinctness; nothing states at-most-one owner or holder (core.exclusive_ownership).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9ec2efbc1d31",
+   "is_noise": false,
+   "label": "DuckDB: vector/type has the expected LogicalTypeId",
+   "summary": "Debug assertions that an input, result or child type has a specific logical type id (STRUCT, MAP, UNION, DECIMAL, ...) before type-specific code runs.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: type-tag sanity checks; states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9efed307c847",
+   "is_noise": false,
+   "label": "String option or character must be one of a fixed set of allowed literals",
+   "summary": "Guards requiring a string (algorithm, file extension, major version, plan, orientation, host) to equal one of a few allowed literal values, plus character-level checks on a format string and two checks that two option strings are not both set.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: allowed-value checks on unrelated options; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9f71169f9d8b",
+   "is_noise": false,
+   "label": "Generic strict less-than comparisons between two values (a < b)",
+   "summary": "Assertions and guards that one value is strictly below another: index or size below a limit, pointer before end, lower bound below upper bound, coverage not under a threshold. Subjects are unrelated.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic comparisons with no shared domain. Kept as non-noise because every sample is a numeric bound.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:9fe8c33be34f",
+   "is_noise": false,
+   "label": "Value must be an array (Array.isArray guards, array element-type asserts)",
+   "summary": "Input validation that a parsed or user-supplied value is an array (10/15 `Array.isArray`), plus Postgres asserts on an array's element type.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: runtime type checks only. Hint is the closest fit (value restricted to an allowed kind).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a15e5dda8f28",
+   "is_noise": false,
+   "label": "Array lengths must match each other (or a deduplicated copy), or be non-empty",
+   "summary": "Guards comparing `.length` values: parallel arrays or expected counts must match, a de-duplicated list must be as long as the original (no duplicates), or a required array must be non-empty.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length comparisons on request data; the three duplicate-detection samples are too few for any uniqueness invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a2e213a603dc",
+   "is_noise": false,
+   "label": "Version must be supported, compatible, or equal to the expected version",
+   "summary": "Guards that a protocol, schema, database or toolchain version lies in the supported range, meets a minimum, or equals the expected constant. Four identifier-abstracted shapes and one decode round-trip test do not show this directly.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage",
+    "networking"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: version range/equality checks against constants. Only one sample (initializer version must exceed the already-initialized one) is monotonic; none states a canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a3547503d10b",
+   "is_noise": true,
+   "label": "Mixed `requires` clauses sharing the token `id`",
+   "summary": "Two unrelated groups: Dafny compiler preconditions on identifier-string encodings (IsDafnyId, is_idiomatic_rust_id; 8/14) and Verus preconditions that a permission's id equals the cell's id (6/14).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the generic token `id`. Each half is coherent alone but they state different properties and neither reaches two thirds. Hard call.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:a3a0f0efca63",
+   "is_noise": true,
+   "label": "Noise: miscellaneous request-field checks sharing only the token `req`",
+   "summary": "Request-handler guards of unrelated kinds: unspecified or unsupported enum fields (4), organization / namespace id matching the authenticated one (3), credential and MFA checks, feature flags, a missing JWT claim.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Miscellaneous argument checks with nothing in common beyond operating on a request object; the largest sub-themes cover 4 and 3 of 15. The 3 organization/namespace-match guards are far too few to consider auth.tenant_isolation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a437592e0e81",
+   "is_noise": false,
+   "label": "Scalar numeric argument checked against a constant bound (>= 0, >= 1, below a limit)",
+   "summary": "A single integer (delay, degree, count, index, bit distance, dimension count) must be non-negative, at least a minimum, or below a fixed limit.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic argument range checks. The non-negative ones are on delays, indices and counts, not on account balances, so ledger.non_negative_balances does not apply.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a4658644b4e1",
+   "is_noise": false,
+   "label": "Dafny ordering lemmas over Less/Below: element bounds and order axioms",
+   "summary": "Dafny requires/ensures clauses about a Less/Below ordering: irreflexivity and reflexivity, antisymmetry and transitivity premises, a value being below every stream element, and stream elements being strictly ordered by index.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: ordering-relation lemmas over abstract values; not a monotonic state transition or any other canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a502c864f3c8",
+   "is_noise": true,
+   "label": "Noise: unrelated guards sharing only the tokens `key` and `this`",
+   "summary": "Assorted guards: key lookups in various sets, enum self-comparisons (this == UNKNOWN), a lease-acquire check, a DID-key match, a call-once flag.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "No coherent theme: key-membership tests, enum self-checks and miscellaneous preconditions each cover only a few samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a62a8fa40e55",
+   "is_noise": true,
+   "label": "Mixed checks sharing only the token `id`",
+   "summary": "Unrelated checks that mention an identifier: id equalities, SQL UNIQUE constraints, presence checks, a transaction-id normality assert and a test run counter.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the generic token `id`. Id-equality is 6/15, UNIQUE constraints 2, presence checks 2, the other 5 are unrelated; no one-sentence summary covers two thirds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a7c84b1a6cb6",
+   "is_noise": false,
+   "label": "Numeric input must be a valid number: not NaN, finite, integer or non-negative",
+   "summary": "Mostly JavaScript/TypeScript guards rejecting numeric values that are NaN, non-finite, non-integer or negative (Number.isNaN / isFinite / isInteger), true of 11 of 15; the other four are unrelated comparisons that mention `number`.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic numeric-validity checks on arguments; no canonical invariant concerns NaN/finite/integer validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:a8609f308371",
+   "is_noise": true,
+   "label": "Mixed checks sharing the token `val`",
+   "summary": "yyjson / JS value-tag asserts, generic equalities, a byte-range check and identifier-abstracted inequality shapes with no common subject.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token `val`; no property is shared by more than 4/15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:aa462bfbe305",
+   "is_noise": false,
+   "label": "Field-list length must match its parallel list or an expected count",
+   "summary": "Assertions and guards on the number of fields: a field list must be the same length as its types / values / initializers, or contain an exact or maximum number of fields; true of 13 of 15.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: arity checks; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ad6ca034415c",
+   "is_noise": false,
+   "label": "Byte length or payload size must not exceed a maximum",
+   "summary": "Guards rejecting messages, payloads, decompressed data, files or allocations whose byte size exceeds a configured or constant maximum.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "networking",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input size limits; not a token bucket, bookings capacity or hold-within-balance.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:ae96f535f2f9",
+   "is_noise": true,
+   "label": "Mixed comparisons mentioning a new value (some new-versus-old update checks)",
+   "summary": "Assorted checks sharing the token new: non-decreasing chain tips, a legal state transition, a setting that cannot be disabled, bounded change of a count, password must differ, equal lengths, and unrelated equalities.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise (close call): 9 of 15 relate a new value to an old one, under the two-thirds bar, and those 9 state different properties (monotone progress 3, legal transition 1, one-way flag 1, bounded change 2, must differ 1, same length 1), so no structural pattern fits most samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:af96b5b1af02",
+   "is_noise": true,
+   "label": "Miscellaneous equality-to-constant assertions and test expectations",
+   "summary": "Flag bits equal zero, a tuple descriptor has 3 attributes, Fibonacci identities, replayed counterexample equality, sign is +/-1, one Cardinality(chosen) <= 1 spec line; no shared subject.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: unrelated equality checks and property-test expectations; the single 'Cardinality(chosen) <= 1' line is 1 of 15 and cannot carry a quorum-agreement theme.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b315113f0a40",
+   "is_noise": false,
+   "label": "Size is positive, or collection has at most one element / is empty",
+   "summary": "Assertions that a size is greater than zero and guards rejecting collections with more than one (or any) element.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Generic size bounds on buffers and lookup results; no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b3665f03d01c",
+   "is_noise": false,
+   "label": "Non-empty guards: key, string or collection must not have zero length",
+   "summary": "13 of 15 samples reject a zero-length key, string or slice (len(x) == 0 returns an error).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic non-empty validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b40faa1e286c",
+   "is_noise": false,
+   "label": "Length bounds: minimum length required, size below a limit, sequence length lemmas",
+   "summary": "Guards and assertions on the length of a string, array or sequence: at least N elements or characters (keys, secrets, token parts), below a maximum, non-negative; plus Dafny lemmas giving the length of Take/Drop/Append.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b53a747f29c1",
+   "is_noise": false,
+   "label": "Collection must be non-empty (len == 0 rejected); a few exact-length assertions",
+   "summary": "Guards that reject an empty slice or list before it is used (addresses, hosts, tokens, results, statements), plus a few assertions of an exact expected length.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Generic non-emptiness argument checks (11 of 15 are `if len(x) == 0 { return err }`). No sample states a capacity quota, balance bound or any other canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b5c50605a8f1",
+   "is_noise": false,
+   "label": "Dafny/Verus exponentiation lemma postconditions (power laws, positivity, ordering)",
+   "summary": "Postconditions of verified Pow/pow2 lemmas: product and quotient laws of exponents, positivity of powers of a positive base, and strict ordering of powers by exponent.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: mathematical lemmas. Hint chosen because 9/15 are equalities between two arithmetic expressions; the rest are inequalities.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b5f007ae7887",
+   "is_noise": true,
+   "label": "Noise: unrelated checks sharing only the token `value`",
+   "summary": "Verus postconditions on value(), fast-check shrink-value test expectations and assorted argument guards (regex match, no CR/LF, non-zero, range 0..99) with no common property.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Grab-bag held together by the generic token `value`: 2 spec clauses, 6 test-fixture equality expectations and 7 unrelated guards; no one-sentence summary covers two thirds of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:b6e4ce23531b",
+   "is_noise": false,
+   "label": "Verus postconditions: result's deep_view equals a lookup/slice of the input's deep_view",
+   "summary": "Verus `ensures` clauses that specify an exec function's result through the spec-level deep_view of its input (index_of, last, prefix or sub-range, set difference), with index-range `requires` clauses; almost all from verus-lang/verus.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Functional-correctness specifications of container operations. Not storage.codec_roundtrip_and_wal: no sample has the form decode(encode(x)) == x. The structural hint is a loose fit (the result equals a lookup or projection of the spec view); no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bc7fa436e7b7",
+   "is_noise": false,
+   "label": "Generic lower-bound assertions: value >= 0 or >= a minimum",
+   "summary": "Sanity assertions and lemma postconditions stating that a count, size, level or arithmetic result is at least zero or some minimum; mixed codebases with no shared domain.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic >= comparisons; no canonical property is stated (the single TLA+ line `Cardinality(holds) >= R` is not quorum intersection).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bca3b3d64ed7",
+   "is_noise": false,
+   "label": "Index<->value conversions are mutually inverse and order-preserving (float, base64)",
+   "summary": "Properties of index-to-value conversions (float/double to index in fast-check, base64 character to index in Dafny): converting there and back returns the original, and the mapping preserves order.",
+   "structural_hint": "RoundTrip",
+   "domain_hints": [
+    "formal",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked (near miss): 6 of 13 samples are genuine round-trip statements such as indexToDouble(doubleToIndex(f64)) == f64, below the 9 required for storage.codec_roundtrip_and_wal; 4 are order-preservation checks and 2 compare a generated value with a conversion.",
+   "supporting_samples": 0,
+   "reviewed_samples": 13
+  },
+  {
+   "cluster_id": "cluster:bcf012770b95",
+   "is_noise": true,
+   "label": "Noise: mixed comparisons against the literals 0, 1, -1 or 100",
+   "summary": "File-descriptor validity, flag bits, power-of-two rows, divisibility, rows-affected equal to 1, weights summing to 100 and lease/revision consistency, grouped only by a not-equal-to-literal shape.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Some samples require a value to be non-zero, others to equal exactly 1 or 100, others divisibility; no sentence is true of two thirds of them.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bd081b061feb",
+   "is_noise": false,
+   "label": "SuperTokens tenant-management guards: source must be default/same-app tenant",
+   "summary": "SuperTokens multi-tenancy guards on tenant identifiers: an operation must come from the default tenant or app, or from the same app or connection domain as its target, and the default tenant, app or connection domain may not itself be the target.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: at most 8 of 15 restrict which tenant may act on another (4 same-app/domain checks, 4 default-tenant-only checks); 6 of the other 7 only forbid the default tenant, app or domain as the target. None states that other tenants' state is unchanged, so auth.tenant_isolation would be a vocabulary link.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bda32a070ea2",
+   "is_noise": false,
+   "label": "SQL foreign-key constraints: referencing column(s) must exist in the referenced table",
+   "summary": "FOREIGN KEY ... REFERENCES ... constraints from Hydra, Cal.com and Keto migrations: every referencing row's key (team, user, JWK, challenge, network id) must exist in the referenced table.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage"
+   ],
+   "canonical_invariant_id": "storage.secondary_index_referential",
+   "rationale": "All 15 samples are declarative foreign-key constraints; each states on its own that every referencing key exists among the referenced table's keys, which is the referential half of the invariant (indexed keys are a subset of live primary keys). Examples: `FOREIGN KEY (\"teamId\") REFERENCES \"Team\"(\"id\") ON DELETE CASCADE ON UPDATE CASCADE`; `FOREIGN KEY (challenge) REFERENCES hydra_oauth2_consent_request(challenge) ON DELETE CASCADE`; `FOREIGN KEY (nid) REFERENCES networks (id)`. The cache-coherence half of the canonical invariant is not covered.",
+   "supporting_samples": 15,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bdf8b8f4bd54",
+   "is_noise": false,
+   "label": "Key-set checks: number of keys (non-empty, exactly/at most one) or required key present",
+   "summary": "Guards on a collection of keys: mostly cardinality (at least one key, exactly one, not more than one; 9 of 15) and some requiring a specific key to be a member of the key set (4 of 15).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: cardinality and membership checks on unrelated key collections (dict keys, signing keys, step keys).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bf2f8c1d711a",
+   "is_noise": false,
+   "label": "Receiver's own state field must be in the expected state (often idle) before proceeding",
+   "summary": "Assertions and guards on self.<field>: the object's state / action / phase / awaiter enum equals an expected variant, frequently .idle (9 of 15), plus a few internal flag-consistency assertions on self.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "workflow",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: bare state preconditions on the receiver; none states a legal transition, an absorbing terminal state or exclusivity. Coherence is borderline: 9 of 15 are enum-state checks on self, the rest are assorted self.* assertions (one is a Verus loop frame clause '*self == *old(self)').",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:bff3a5e178a1",
+   "is_noise": false,
+   "label": "Required string is non-blank after trimming whitespace",
+   "summary": "Go guards that return an error when strings.TrimSpace(x) is empty for a required field (name, source, host, id, query, user).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Empty-string argument checks, which are not instances of any canonical invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c23abb05c924",
+   "is_noise": false,
+   "label": "Zig string assertions: fixed substring, prefix, suffix or character present or absent",
+   "summary": "TigerBeetle tooling assertions using std.mem / std.ascii that a byte string does or does not contain, start with or end with a fixed substring or character (11 of 15); the rest are comptime std.meta checks and two unrelated mem.Write guards.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: string-format assertions in build and tooling code; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c2c12b892ff3",
+   "is_noise": false,
+   "label": "EnumerableSet/Map index consistency: every indexed entry is contained, position matches",
+   "summary": "Certora invariants for OpenZeppelin enumerable sets/maps and ERC-7579 module lists: for every index below length the stored element is contained, an absent key is stored at no index, and the element's recorded position equals index + 1. Two samples instead state clean storage of the stored value.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage",
+    "formal"
+   ],
+   "canonical_invariant_id": "storage.secondary_index_referential",
+   "rationale": "12 of 14 samples state that every entry of the enumeration index (`at(index)` for index < length) refers to a live member of the set, i.e. every indexed key refers to an existing primary record. `invariant indexedContained(uint256 index) index < length() => contains(at_(index))` states it directly (4 samples); `invariant absentKeyIsNotStored(bytes32 key, uint256 index) index < length() => (!contains(key) => at_(index) != key)` is its contrapositive (4 samples); `invariant consistencyIndex(uint256 index) index < length() => _positionOf(at_(index)) == require_uint256(index + 1)` strengthens it by requiring the element's position record to exist and point back to the index (4 samples). The 2 cleanStorage* invariants are encoding checks and are not counted. Only the referential half of the canonical invariant is covered, not cache coherence.",
+   "supporting_samples": 12,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:c2e4555c854c",
+   "is_noise": false,
+   "label": "Dafny/Verus arithmetic and algebra lemma postconditions (mul/div/mod, set, order laws)",
+   "summary": "Postconditions of verified standard-library lemmas: distributivity and identity laws of multiplication, division and modulo facts, idempotence of intersection and bitwise-and, and order-relation properties.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: mathematical lemmas, not system invariants. Hint chosen because the plurality of samples are equalities between two arithmetic expressions; no hint fits well.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c3923c9378d9",
+   "is_noise": false,
+   "label": "Optional TypeScript fields: must be defined, or if defined must match/validate",
+   "summary": "Guards on possibly-undefined configuration values: a required value must be present, and an optional id, codec or target, when present, must equal the expected one or pass a kind check.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: presence and consistency validation of configuration objects; states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c4ced08ca768",
+   "is_noise": false,
+   "label": "Remaining-quantity and non-negativity guards (remaining > 0, request <= remaining, x >= 0)",
+   "summary": "About 9 of 15 require a remaining count/budget or similar quantity to be non-negative or positive, or a request not to exceed what remains. The others are TLC model-depth bounds and Verus iterator 'remaining' specifications.",
+   "structural_hint": "NonNegative",
+   "domain_hints": [
+    "general",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: only 3-4 samples resemble quota consumption (requested > remaining), far short of 9 for the token-bucket invariant, and none concern account balances. Borderline coherent.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c58c6238d97c",
+   "is_noise": true,
+   "label": "Noise: unrelated checks sharing only the token `any`",
+   "summary": "Iterator `.any(...)` rejections of a forbidden element (6), proptest assertions that some sample hits a value (3) and unrelated uses of `any` (TypeScript casts, flag and constant names).",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together by the token `any`: opposite polarities (no element may match versus some sample must match) plus 5 unrelated samples; no summary covers two thirds of the 14.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:c699aa87e2f4",
+   "is_noise": false,
+   "label": "DuckDB: expression or operator has the expected number of children",
+   "summary": "DuckDB D_ASSERTs that a plan operator or expression has an exact (or bounded) number of children, or that child counts and types agree with the parent or the function's arguments.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Query-planner arity assertions; no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:c937d9f57473",
+   "is_noise": true,
+   "label": "Noise: unrelated predicates sharing the names `left` / `right`",
+   "summary": "Dafny postconditions about partitioned sequences and constructor fields, a DuckDB type-equality assertion, an xstate node-relationship guard, and proptest assertions that `left` equals or differs from `right`.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the variable names `left` and `right`; the samples even assert opposite things (`prop_assert!(left != right)` and `prop_assert!(left == right)`). No common property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:ca99bff5df74",
+   "is_noise": false,
+   "label": "User identity guards: tenant membership, operator id match, user-id mapping lookups",
+   "summary": "Auth-service guards (SuperTokens, go-wind-admin): the user must be a member of the tenant or own the login method there, request user/tenant ids must match the operator's, and user-id-mapping operations check whether an id or mapping already exists.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to auth.tenant_isolation: at most 7 of 15 are tenant-scoping guards (the isMemberOfTenant / isWebAuthNLoginMethodOfTenant family and two tenant-id equalities), and they are membership checks rather than statements that other tenants' state is left untouched. Below 9.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ccc73389c02d",
+   "is_noise": false,
+   "label": "Lengths must match: parallel collections equal in length, or a fixed expected length",
+   "summary": "Guards that reject input when two parallel collections differ in length (tokens vs values, roles vs ids, transactions vs receipts) or when a value does not have a fixed expected length (32-byte key, exactly one argument).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Shape and arity checks on inputs. Equality of two lengths is not conservation of a quantity across a transition, so no Conserved canonical invariant applies.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ccc8d86c87aa",
+   "is_noise": true,
+   "label": "Unrelated checks sharing the token 'test' (regex .test, is_test, test-build flags)",
+   "summary": "Awaitable/coroutine inspections, regex .test() format checks, a test-build assertion and abstract 'flag and condition' shapes; 'test' means something different in each group.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token 'test' with different meanings (regex method, build flag, test logic); no common property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:cf7071267465",
+   "is_noise": true,
+   "label": "Noise: mixed nil/NIL tests (empty Postgres lists, Go nil pointers and errors)",
+   "summary": "Postgres asserts that a List is (or is not) NIL sit next to Go guards on nil DTOs, nil-or-disabled flags, error values and parse failures; the samples disagree on what is required.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the token nil/NIL: must-be-empty list assertions, required-pointer guards and error-value tests have opposite meanings, and no structural pattern covers two thirds of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d1a9835e47df",
+   "is_noise": true,
+   "label": "Noise: Go strings.Contains tests mixing format validation and error-text matching",
+   "summary": "Nine samples require or forbid a delimiter character in an input string; six match substrings of error messages or command output to classify failures.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Held together only by the strings.Contains call; the format-validation half is 9/15 (below two thirds), the error-text half states no property, and no structural pattern fits most samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d1d032036e2e",
+   "is_noise": false,
+   "label": "Name lookup in a registry: must be registered, or must not already be present",
+   "summary": "contains / containsKey tests of a name against a registry or list: unknown names rejected, duplicate registrations rejected, protected names rejected (11 of 15); four samples instead test a name for forbidden characters.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: in-memory registry membership and duplicate-name checks; not secondary-index integrity and not exclusive ownership of a resource.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d3d3be77cc50",
+   "is_noise": false,
+   "label": "Certora rules: a state component changes only through specific function selectors",
+   "summary": "Parametric Certora rules of the form `X_before != X_after => f.selector == sig:g(...)`: a storage component (approvals, nonce, role delays, guardian, schedule, total supply, owner, timelock state) is modified only by the listed functions, so every other function leaves it unchanged.",
+   "structural_hint": "Frame",
+   "domain_hints": [
+    "formal",
+    "auth"
+   ],
+   "canonical_invariant_id": "core.frame_isolation",
+   "rationale": "Each supporting sample attributes a mutation of one named state component to an enumerated set of functions; read contrapositively, any transition outside that set leaves the component unchanged, which is the frame property (transitions only mutate keys in the action's footprint) stated per key. Quotes: `approvedForAllBefore != approvedForAllAfter => f.selector == sig:setApprovalForAll(address,bool).selector`; `guardianIdBefore != guardianIdAfter => ( f.selector == sig:setRoleGuardian(uint64,uint64).selector )`; `isClosedBefore != isClosedAfter => ( f.selector == sig:setTargetClosed(address,bool).selector )`. Count: 8 unconditional change-implies-selector rules (samples 1, 3-9) plus 4 one-directional variants (supply increase only via mint, role loss only via revoke/renounce, owner cleared only via burn, UNSET->PENDING only via schedule) = 12. Not counted: callInstallModule (selector constant), onlyEmptyOrFullRevert (revert conditions), noDataChange (iff over element access). Caveat: on the strictest reading only the 8 unconditional rules are exact frame conditions.",
+   "supporting_samples": 12,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d4bf9678e95d",
+   "is_noise": false,
+   "label": "Config key/value membership: must be a known or supported entry, not a forbidden one",
+   "summary": "`contains` guards on configuration names and values: the connector, key or configuration id must exist in the config store or offered set, the value must be in the supported set, or the key must not be duplicated or disallowed.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: membership tests against configuration sets; not index-to-primary referential integrity. About half are allowed-set checks (Bounded by convention), half membership in state.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:d4da1fe87366",
+   "is_noise": true,
+   "label": "Noise: unrelated checks that share the token `total`",
+   "summary": "Planner row counts, durations in total_seconds, test pass counts, vault epoch totals being zero or positive and a few abstracted invariants; only two samples equate a total with a sum of parts.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "No sentence is true of two thirds of the samples. Explicitly not ledger.conserved_total_supply: only `_ownedTotal == _supply` and `v1.v2() == v3.sum()` (2/15) state a sum-equals-total property; the rest merely mention total, supply or vault.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d5d862e5b16d",
+   "is_noise": true,
+   "label": "Noise: unrelated checks that share the token `index`",
+   "summary": "Database index-constraint kinds, Zig IndexType comptime checks, Dafny sequence Index axioms, raft first-index guards and test expectations; index means something different in each group.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "No sentence is true of two thirds of the samples; held together only by the token `index`, used for database indexes, sequence positions, type functions and log offsets.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:d9e5ff37a4dd",
+   "is_noise": false,
+   "label": "block.timestamp compared with a deadline/ETA; timelock operation timestamp state",
+   "summary": "Solidity requires and Certora rules comparing block.timestamp with a deadline, expiry or ETA, and OpenZeppelin timelock rules relating an operation's stored timestamp to its pending/done state and scheduled delay.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "security",
+    "workflow"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Deadline and timelock-schedule checks. No canonical invariant covers time gating, and only 2-3 samples (`isOperationDone`, `isOperationPending`) touch operation state, far below 9 for workflow.terminal_and_legal_transitions.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:dc4e3d26cb9d",
+   "is_noise": false,
+   "label": "DuckDB: logical operator or join is of the expected type",
+   "summary": "DuckDB D_ASSERTs that a plan node's LogicalOperatorType (or join type) equals the type that the optimizer or planner code path expects.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Planner node-kind assertions; no canonical property is stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:dc536b0c38ce",
+   "is_noise": false,
+   "label": "Argument-list checks, mostly expected argument count (arity)",
+   "summary": "Checks on a function or command argument list, most often that the number of arguments equals or is within the expected count. Five samples are identifier-abstracted shapes that cannot be confirmed as arity checks.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: argument-count validation is not a canonical invariant. 8 of 15 are arity checks, 2 more concern argument values, 5 abstracted samples are unclear.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:dc5b09c06084",
+   "is_noise": false,
+   "label": "Go string-format guards: required prefix or exact wildcard/placeholder count",
+   "summary": "Guards rejecting paths, URLs, flags, hostnames and patterns that lack a required prefix or contain a wildcard or placeholder the wrong number of times.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "networking"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input-format validation; Bounded is only the nearest pattern (occurrence counts, allowed form).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:de70c9e2aeea",
+   "is_noise": false,
+   "label": "Lock is held by the caller in the expected mode (LWLockHeldByMe, lockState)",
+   "summary": "Nine of fifteen samples assert that the current process or goroutine holds a given lock, sometimes in a specific mode (shared/exclusive, high/low priority). The remaining six share only a `By` token (orderBy direction, sorted-by, by-uuid lookups).",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to core.exclusive_ownership: the samples assert that the caller holds the lock (a precondition), not that at most one principal holds it. Theme covers 9/15, slightly under the two-thirds rule of thumb; kept because the theme is specific.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:de8eac0d5270",
+   "is_noise": false,
+   "label": "Container has exactly the expected element count; byte size is sector-aligned",
+   "summary": "Asserts that a vector, stack or argument list has an exact small size (== 0, 1, 2 or 4) at this point (11/15), or that a byte size is a multiple of the sector or page size (3/15).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: exact-size sanity assertions; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:df647d5041c6",
+   "is_noise": false,
+   "label": "Value must be in an allowed list (or absent from a forbidden one) via `.includes`",
+   "summary": "TypeScript guards using `.includes` to require that a type, key, allocation or payment method is one of an allowed list, or to reject reserved or forbidden values and repeated entries on a stack.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Allow-list validation of arguments. `allocation` here is a promotion allocation-type enum (`allAllocationTypes.includes(allocation)`), not a resource allocation, so allocation.* invariants are not stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:df6f8621e83b",
+   "is_noise": false,
+   "label": "Range bounds are ordered: min does not exceed max",
+   "summary": "Assertions and guards that a range's minimum is less than or equal to (or strictly less than) its maximum; a few fast-check tests compare derived min/max constraint values.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: ordering of two range endpoints is a generic argument check; 10 of 15 state min <= max and none refers to a canonical quantity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e1627c087027",
+   "is_noise": false,
+   "label": "Solana account checks: account owner/authority key must match the expected program/owner",
+   "summary": "Nearly all samples return an error unless a supplied account's owner field or key equals the expected program id or the owner/authority recorded in program state.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security",
+    "ledger"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: these verify that a supplied account matches a recorded owner or program id. They do not state 'at most one owner' (core.exclusive_ownership) nor a privilege ceiling; shared vocabulary 'owner' only.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e386edebd121",
+   "is_noise": false,
+   "label": "Privileged ownership/admin function succeeds iff caller holds the owner/admin role",
+   "summary": "Certora rules for OpenZeppelin Ownable, Ownable2Step and AccessControl default-admin rules: a role-administration call (transfer, accept, renounce, grant, revoke, change delay) succeeds only when msg.sender is the current owner, default admin, designated pending holder, or the account renouncing its own role.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": "auth.no_privilege_escalation",
+   "rationale": "All 14 members of the cluster are shown and every one is a rule characterising which principal can successfully execute a role-administration action: success requires msg.sender to be the current owner, the default admin, the designated pending owner/admin, or (for renounce) the account itself, and grant/revoke require the caller to have held the admin role beforehand. Each rule on its own bounds the privilege a principal can exercise by the role it holds, so a non-holder cannot grant, transfer or take the owner/admin privilege, which is the no-privilege-escalation property (effective privileges within the role ceiling). Examples: `rule transferOwnership: assert success <=> e.msg.sender == current`; `rule restrictedFunctionsGrantRole: assert hasAdminRoleBefore || e.msg.sender == currentContract`; `rule acceptOwnership: assert success <=> e.msg.sender == pending`. Caveat: these are per-action authorization rules (caller must be in the role), not a state predicate over permission sets; the hint is Referential (caller membership in the authorized set) although the canonical record tags the ceiling form as Bounded. Not core.exclusive_ownership: no rule states that there is at most one owner.",
+   "supporting_samples": 14,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:e42760836b49",
+   "is_noise": false,
+   "label": "End-of-range checks: iterator != end() (lookup found) or position within the end bound",
+   "summary": "C/C++ assertions that an iterator or lookup result is not the container's end(), that a range is non-empty, or that an LSN, row or pointer does not pass its end bound. Four samples (backend type, maze cell, parser flags) are unrelated.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: iterator validity and range bounds. Borderline noise: two idioms (5 lookup-found checks, 6 end-bound comparisons) share the token `end`.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e4891e3c0a94",
+   "is_noise": false,
+   "label": "Data payload length equals the expected size or is at least the minimum",
+   "summary": "Checks on the length of a data payload: it must equal the expected struct size, match another length, or be at least a minimum number of bytes (or non-empty).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length validation before decoding. The samples reject short input but none states that decoding inverts encoding, so storage.codec_roundtrip_and_wal does not apply.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e4d621067409",
+   "is_noise": false,
+   "label": "String or collection length must not exceed a configured maximum",
+   "summary": "Input-validation guards and tests bounding the length of names, descriptions, keys, address fields and query lists by a MAX_* constant.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: input size limits, not an allocation quota or token-bucket bound.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e5693c09dcdc",
+   "is_noise": false,
+   "label": "Length equals the declared/expected length or meets a minimum",
+   "summary": "Checks that a buffer's or collection's length equals a declared or fixed expected length (digest length, IPv6 length, initializer count) or is at least a minimum (secret length).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Length validation. The two `prop_assert_eq!(x.length(), encoded.len())` samples check a computed encoded size, not decode(encode(x)) == x, so storage.codec_roundtrip_and_wal is not stated.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e78c04b9aebd",
+   "is_noise": false,
+   "label": "Count, usage or size does not exceed a configured limit; limits are positive",
+   "summary": "Guards that a usage count, gas amount or payload length stays at or below a configured limit (budget limit, user limit, MAX_* constants) and that limit parameters themselves are at least 1.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "allocation"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to allocation.capacity_and_disjoint_bookings or discovered.rate_limit_token_bucket: only about 4 of 15 are quota-usage checks (`currentUsers >= limit`, `promotionData.limit < currentUsed`, budget limit, concurrency slots); the rest are request-size, gas and config-positivity limits. None concerns disjoint intervals or token-bucket refills.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:e8a848847b5b",
+   "is_noise": false,
+   "label": "Go length-consistency guards: slice length must equal a paired length or expected count",
+   "summary": "All samples are abstracted Go guards requiring len(x) to equal another slice's length, a count field, or a constant.",
+   "structural_hint": "Conserved",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: length-consistency checks on abstracted shapes; no canonical invariant concerns length equality.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:eb55615353a3",
+   "is_noise": false,
+   "label": "Operation gated by a can*() check: Keycloak manage/view permission or merge/split ability",
+   "summary": "Guards that abort unless a `can...` predicate holds: seven Keycloak admin-permission checks (canManage, canManageMembers, canViewAuthorization), six feasibility preconditions for merge/split/compare/mutate, and two parser look-ahead checks.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to auth.no_privilege_escalation: only 7/15 are caller-permission guards on a privileged action, below the 9/15 bar; the others are operation-feasibility and parser checks. Borderline noise: the two idioms share only the `can` prefix.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ebf3ece085f2",
+   "is_noise": true,
+   "label": "Generic `a != b` mismatch guards over unrelated values",
+   "summary": "Guards returning an error when two values differ: CRC and MAC comparisons, anonymous a/b pairs, metric or wire type equals expected, toolchain strings.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: only the inequality-guard shape is shared. Subjects are unrelated (integrity checks 2/15, type tags 3/15, anonymous pairs) and none of the ten patterns fits most. Hard call, same reasoning as the expected-vs-actual cluster.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ed799f67fe3e",
+   "is_noise": false,
+   "label": "Container capacity checks: capacity positive, size/position within capacity",
+   "summary": "Assertions about a buffer's or collection's capacity: it is positive or non-negative, the current size, position or index stays within it, or it equals an expected count.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "storage"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked to allocation.capacity_and_disjoint_bookings: only about 4/15 bound a used amount by capacity (e.g. `reserved_clients <= capacity`); the rest are positivity checks and equalities that merely mention capacity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:eeda43adce60",
+   "is_noise": false,
+   "label": "Verus postconditions on a &mut ghost resource's final value relative to its old value",
+   "summary": "Verus `ensures` clauses that pin down `final(x)` of a mutable permission, counter or log resource relative to `old(x)` or to another resource: increments, preserved ids and elements, prefix and lower-bound relations.",
+   "structural_hint": "Monotonic",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: two-state specifications of mixed kinds (increment / prefix / lower-bound 5 of 15, unchanged-elements 2, id match or distinctness 3, exact new value 3); no canonical property is stated by 9 samples. The hint is only the plurality pattern.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:eedce274b9e3",
+   "is_noise": false,
+   "label": "Minimum-length guards: collection or string must have at least N elements",
+   "summary": "Nearly all samples reject input whose length is below a small minimum (len(x) < 2, < 3, < 16, < 1).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic minimum-size checks. One sample is a quorum-size computation, which is 1 of 15.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ef9918f6cb35",
+   "is_noise": false,
+   "label": "Collection index must be within length (index < len)",
+   "summary": "Assertions and guards that an index is non-negative and strictly less than the length of the array or slice it addresses; a few equate an index with a length at the end of iteration.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: index-bounds checks; states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 14
+  },
+  {
+   "cluster_id": "cluster:f050af784214",
+   "is_noise": false,
+   "label": "Dafny/Verus preconditions bounding numeric arguments (0 <= x, 0 < k, x < d)",
+   "summary": "`requires` clauses of verified lemmas and methods stating that an integer argument is non-negative, positive, or within a fixed range (also index ranges and Unicode scalar ranges).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: lemma preconditions, not system invariants.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f171ac80084f",
+   "is_noise": false,
+   "label": "Filesystem path validity: exists, is file or directory, absolute vs relative form",
+   "summary": "Guards on a path argument: the file or directory must exist (or must not exist yet), be of the right kind, or have the right absolute/relative form. Five samples are unrelated uses of `path` (trie path, URI path, call path).",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: filesystem existence and format checks (10/15); this is not index-entry-references-record integrity.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f17554a78942",
+   "is_noise": false,
+   "label": "Integer downcast overflow guards: value must not exceed the target type's maximum",
+   "summary": "Nearly all samples revert when a value exceeds type(uintN).max or int256.max before a narrowing cast; two compare a value with a named maximum.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: integer-width bounds for safe casting; no canonical invariant covers cast overflow, and these are not balance, hold or rate-limit bounds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f179910fcf4b",
+   "is_noise": true,
+   "label": "Mixed Java equals() comparisons of name-like strings",
+   "summary": "Java guards comparing unrelated name strings with equals(): XML element and attribute names, realm, class, logger, protocol, processor and algorithm names, some required to equal an expected value and others forbidden.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise (close call): held together by the generic token name and the equals() shape. 9 of 15 require equality with an expected name and 6 forbid a specific name, and the named things are unrelated, so no single property reaches two thirds.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f22307dd8ff6",
+   "is_noise": false,
+   "label": "Object looked up by id must exist, or an id must equal the expected id",
+   "summary": "Guards that an entity fetched by id (workflow, controller registration, provider) exists, that an id is present, or that a workflow/run/archetype id equals the expected one; mixed systems loosely tied by id handling.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general",
+    "workflow"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: borderline-coherent id lookups and id equalities across unrelated systems (about 10/15 fit); states no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f3a53ffbc660",
+   "is_noise": false,
+   "label": "Numeric base and logarithm/power facts: base > 1, pow/base >= 0, Log/Pow identities",
+   "summary": "Mostly Dafny/Verus lemma postconditions about Log and Pow in a numeric base, plus assertions that a base is at least 2 and a digit is below the base (10 of 15); five samples use `base` in unrelated senses (radix-tree node base, snapshot LSN, URL netloc).",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: arithmetic lemmas; no canonical property. Coherent for exactly two thirds of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f52a516a0639",
+   "is_noise": false,
+   "label": "Auth token and credential checks: present, positive lifetime, unexpired, matching",
+   "summary": "Guards on authentication tokens and API credentials: required token/URL pairs are configured, token lifetimes are positive, the token is not expired, and the presented token, audience, use or signing algorithm matches what is expected.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "auth",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: configuration and validity checks on tokens; none states that revoked tokens leave the active set. Mixed constraint kinds within one subject (4 presence, 3 lifetime, 2 expiry, 4 match).",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f5a7518f099b",
+   "is_noise": false,
+   "label": "Argument must be of the expected kind: callable, class, subclass or non-async function",
+   "summary": "Guards validating the kind of a supplied object: it must be callable, a class, a subclass of or assignable to a given type, a TypedDict, or must not be an async function (11 of 15). Four samples are unrelated predicate calls.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: type/kind validation of arguments; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f5e3b8483ead",
+   "is_noise": false,
+   "label": "Value must (or must not) match a specific enum variant or pattern",
+   "summary": "Mostly Rust `matches!` assertions and guards that a value is, or is not, a particular enum variant (register kind, call-path type, visibility, state), plus a few regex/redirect pattern matches.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "compiler",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: variant/pattern checks; no canonical property.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f6095241d677",
+   "is_noise": false,
+   "label": "Membership checks via contains: value must (or must not) be in a collection, set or range",
+   "summary": "Most samples require a value to be a member of an allowed set, collection or numeric range (allowed HTTP methods, supported algorithms, 1..=12), or forbid membership (task already assigned, rid already used).",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "general",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: generic membership tests of mixed polarity across unrelated collections; none states index-to-primary integrity, revocation or ownership.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f6660bfb9376",
+   "is_noise": true,
+   "label": "Unrelated checks that mention an 'item'",
+   "summary": "Refcount and flag assertions, linked-list pointer equality, order-change action types, split-type equality and two spec preconditions, sharing only the word item.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: held together by the token 'item'; the largest sub-group (4 order-change action-type checks) is under a third of the samples.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:f7c653f5b30f",
+   "is_noise": true,
+   "label": "Mixed boolean disjunctions (a or b) with unrelated subjects",
+   "summary": "Unrelated assertions and guards whose only common feature is a disjunction of boolean flags: heap-or-btree, closed-or-drained, leader-or-prospective, ascending-or-descending, including one tautology.",
+   "structural_hint": null,
+   "domain_hints": [
+    "noise"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Noise: grouped by the syntactic shape a || b only; the flags and subjects are unrelated and no structural pattern applies.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:fc4c26c538d7",
+   "is_noise": false,
+   "label": "Dafny sequence axioms relating Index, Length, Contains, Append and Build",
+   "summary": "Dafny postconditions axiomatising sequences: Contains(s, x) holds iff some in-range index holds x, indexing into Append / Build / Take / Drop results, and extensional equality by index (10 of 12); two unrelated index-versus-length guards.",
+   "structural_hint": "Referential",
+   "domain_hints": [
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: library axioms for sequence indexing and membership. One sample ('i != Length(s) ==> Index(Build(s, v), i) == Index(s, i)') is frame-like but it is a single sample.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  },
+  {
+   "cluster_id": "cluster:fc952b55a9e1",
+   "is_noise": false,
+   "label": "Collection or split result must have an exact expected element count (len == N)",
+   "summary": "Every sample rejects a slice whose length differs from a fixed small constant (0, 1, 2 or 8), typically after splitting a string or selecting matches.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: exact-arity/format checks on parsed input.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:fcd237914c60",
+   "is_noise": false,
+   "label": "CCF Lean theorems: unique tx IDs/seqnos in history; committed and invalid disjoint",
+   "summary": "Lean theorems from microsoft/CCF over every reachable state of a behaviour: transaction IDs, requests and committed sequence numbers are unique in the history, and a committed transaction ID is never also invalid; several are existential `_witness` theorems.",
+   "structural_hint": "Exclusive",
+   "domain_hints": [
+    "consensus",
+    "formal"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Nearest canonicals are workflow.terminal_and_legal_transitions and consensus.quorum_agreement, but only about 5 of 15 concern status stability (`committed_or_invalid`, `once_committed_next_invalid`, `once_invalid_next_invalid`) and 5 are non-vacuity witnesses (`unique_tx_ids_witness`). The uniqueness theorems describe well-formedness of the client-observed history, not quorum intersection, one leader per term or exclusive ownership. Under the 9-of-15 bar for any one invariant.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:fe0dcbe16214",
+   "is_noise": false,
+   "label": "Required Java argument is non-null and non-empty",
+   "summary": "Java guards (Kafka, Keycloak, SuperTokens) that throw when a required string or collection argument is null or empty.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Null/empty argument checks, which are not instances of any canonical invariant even where the argument is named `credentialId`, `permissions` or `partitions`.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ff2036737471",
+   "is_noise": false,
+   "label": "Timestamp checks: strictly increasing versus previous, non-negative, in valid range",
+   "summary": "Assertions and guards that a new timestamp is greater than the previous or stored one (TigerBeetle, reth), or that a timestamp is positive, finite and not a sentinel value (Kafka, DuckDB).",
+   "structural_hint": "Monotonic",
+   "domain_hints": [
+    "storage",
+    "general"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: 7/15 state timestamp monotonicity, but no canonical invariant is about timestamps (the canonical monotonic properties concern terms, nonces, WAL length and workflow states) and 7 is below the 9/15 bar anyway.",
+   "supporting_samples": 0,
+   "reviewed_samples": 15
+  },
+  {
+   "cluster_id": "cluster:ffa34905fddc",
+   "is_noise": false,
+   "label": "Length must equal a fixed size or be a multiple of N (32-byte key, even hex length)",
+   "summary": "Guards that a string or array length is exactly a required number (1, 2, 3, 32, 56) or divisible by 2 or 8.",
+   "structural_hint": "Bounded",
+   "domain_hints": [
+    "general",
+    "security"
+   ],
+   "canonical_invariant_id": null,
+   "rationale": "Not linked: fixed-length format validation.",
+   "supporting_samples": 0,
+   "reviewed_samples": 12
+  }
+ ]
+}

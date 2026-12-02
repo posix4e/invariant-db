@@ -6,10 +6,10 @@
 ## Kondo Regular Invariants (Message / Monotonicity / Ownership) (`consensus.kondo_regular_invariants`)
 
 - **Structural Pattern**: [`Referential`](../patterns/referential.md)
-- **Empirical Predicate Support**: 233
+- **Empirical Predicate Support**: 0
 - **Summary**: Protocol safety decomposed into received-implies-sent messages, monotonic counters, and exclusive ownership.
-- **Formal Sketch**: `MessageInvariant received sent ∧ OwnershipInvariant owns`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.MessageInvariant`
+- **Formal Sketch**: `∀ (node : Type) [DecidableEq node] (first n : node), IsInvariant (Example.lockSystem first) (MessageInvariant (fun s => s.received) (fun s => s.sent)) ∧ MonotonicityInvariant (Example.lockSystem first) (fun s => s.epoch n) ∧ IsInvariant (Example.lockSystem first) (OwnershipInvariant (fun s m (_ : Unit) => m ∈ s.holds))`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.Example.lock_epoch_monotonic`, `InvariantDB.Domains.Consensus.Example.lock_message_invariant`, `InvariantDB.Domains.Consensus.Example.lock_nonvacuous`, `InvariantDB.Domains.Consensus.Example.lock_ownership`, `InvariantDB.Domains.Consensus.MessageInvariant`, `InvariantDB.Domains.Consensus.MonotonicityInvariant`, `InvariantDB.Domains.Consensus.OwnershipInvariant`
 
 ### When to Use (Trigger Signals)
 - [ ] `message`
@@ -25,20 +25,15 @@
 
 ### Inductive Helpers
 - Kondo Regular Invariant decomposition: Message, Monotonicity, Ownership
-
-### Empirical GitHub Evidence
-
-- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/YoYo/YoYoPruning.tla#L77)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/Prisoners/Prisoners.tla#L83)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/locks_auxiliary_vars/Peterson.tla#L85)
+- inductive strengthening LockConsistent: at most one holder, a holder implies no grant in flight, at most one grant in flight
 
 ## Majority-Quorum Agreement & Monotonic Epochs (`consensus.quorum_agreement`)
 
 - **Structural Pattern**: [`Exclusive`](../patterns/exclusive.md)
-- **Empirical Predicate Support**: 91
-- **Summary**: Any two majority quorums intersect, preventing conflicting decisions while epochs advance monotonically.
-- **Formal Sketch**: `IsInvariant ts (Agreement decided) ∧ MonotonicEpoch ts epoch`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.Example.quorum_agreement`, `InvariantDB.Domains.Consensus.quorum_intersection`
+- **Empirical Predicate Support**: 0
+- **Summary**: Any two strict-majority quorums intersect, so a single-decree quorum system never decides two values and a term-based election never elects two leaders in one term, while every node's term advances monotonically.
+- **Formal Sketch**: `∀ (node val : Type) [Fintype node] [DecidableEq node] (n : node) (t : Nat), IsInvariant (Example.quorumSystem node val) (Agreement (fun s => s.decided)) ∧ IsInvariant (Example.electionSystem node) (Agreement (fun s => s.leader t)) ∧ MonotonicEpoch (Example.electionSystem node) (fun s => s.term n)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.Agreement`, `InvariantDB.Domains.Consensus.Example.election_nonvacuous`, `InvariantDB.Domains.Consensus.Example.election_safety`, `InvariantDB.Domains.Consensus.Example.election_term_monotonic`, `InvariantDB.Domains.Consensus.Example.election_vote_stable`, `InvariantDB.Domains.Consensus.Example.quorum_agreement`, `InvariantDB.Domains.Consensus.Example.quorum_decision_reachable`, `InvariantDB.Domains.Consensus.Example.quorum_validity`, `InvariantDB.Domains.Consensus.MonotonicEpoch`, `InvariantDB.Domains.Consensus.Validity`, `InvariantDB.Domains.Consensus.quorum_intersection`
 
 ### When to Use (Trigger Signals)
 - [ ] `quorum`
@@ -56,21 +51,16 @@
 
 ### Inductive Helpers
 - quorum_intersection via Finset cardinality
-- one-vote-per-node-per-term inductive strengthening
-
-### Empirical GitHub Evidence
-
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/TeachingConcurrency/Simple.tla#L114)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/Paxos/Paxos.tla#L203)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/LoopInvariance/SumSequence.tla#L126)
+- inductive strengthening: every decided value or elected leader is backed by a recorded majority quorum (QuorumVotesFor, LeaderHasQuorum)
+- one vote per node per term: a recorded vote never changes (election_vote_stable)
 
 ## Exclusive Resource Ownership (`core.exclusive_ownership`)
 
 - **Structural Pattern**: [`Exclusive`](../patterns/exclusive.md)
-- **Empirical Predicate Support**: 29
+- **Empirical Predicate Support**: 0
 - **Summary**: At most one principal holds or owns a resource at any reachable state.
-- **Formal Sketch**: `IsInvariant ts (Exclusive holds)`
-- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Exclusive`
+- **Formal Sketch**: `IsInvariant (Example.leaseSystem).toTransitionSystem (Exclusive Example.leaseHolds)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Example.lease_exclusive`, `InvariantDB.Core.Patterns.Example.lease_nonvacuous`, `InvariantDB.Core.Patterns.Example.lease_rejects_second_holder`, `InvariantDB.Core.Patterns.Exclusive`
 
 ### When to Use (Trigger Signals)
 - [ ] `owner`
@@ -83,12 +73,6 @@
 - shared read locks vs exclusive write locks
 
 ### Inductive Helpers
-- ownership token uniqueness
 - acquire checks unheld precondition
-
-### Empirical GitHub Evidence
-
-- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L242)
-- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L199)
-- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L215)
+- release only by the current holder
 

@@ -6,10 +6,10 @@
 ## Monotonic Nonce Replay Protection (`discovered.replay_protection`)
 
 - **Structural Pattern**: [`Monotonic`](../patterns/monotonic.md)
-- **Empirical Predicate Support**: 81
-- **Summary**: Per-sender nonces or sequence counters increase monotonically to reject replayed messages.
-- **Formal Sketch**: `MonotonicNonce ts nonce`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.Example.gateway_nonce_monotonic`, `InvariantDB.Domains.Discovered.MonotonicNonce`
+- **Empirical Predicate Support**: 0
+- **Summary**: Per-sender nonces increase strictly on every accepted message, so a replayed (sender, nonce) is rejected and no message is accepted twice in any execution.
+- **Formal Sketch**: `∀ burst, MonotonicNonce (Example.gatewaySystem burst).toTransitionSystem Example.gatewayMsg (fun s k => s.lastNonce k) ∧ ∀ s acts s', Execution (Example.gatewaySystem burst).toTransitionSystem s acts s' → (acts.filterMap Example.gatewayMsg).Nodup`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.Example.gateway_no_double_accept`, `InvariantDB.Domains.Discovered.Example.gateway_nonce_monotonic`, `InvariantDB.Domains.Discovered.Example.gateway_nonvacuous`, `InvariantDB.Domains.Discovered.Example.gateway_rejects_replay`, `InvariantDB.Domains.Discovered.Example.gateway_replay_protected`, `InvariantDB.Domains.Discovered.Example.gateway_replay_rejected_later`, `InvariantDB.Domains.Discovered.Example.replayable_not_protected`, `InvariantDB.Domains.Discovered.MonotonicNonce`, `InvariantDB.Domains.Discovered.MonotonicNonce.no_double_accept`, `InvariantDB.Domains.Discovered.MonotonicNonce.rejects_replay`
 
 ### When to Use (Trigger Signals)
 - [ ] `nonce`
@@ -25,11 +25,6 @@
 
 ### Inductive Helpers
 - require lastNonce[sender] < incoming_nonce
-- Frame isolation across other senders
-
-### Empirical GitHub Evidence
-
-- **Rust** (`runtime_guard`, `Apache-2.0`): `next > initial + 13` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/rust/src/time_based_id.rs#L133)
-- **Solidity** (`runtime_guard`, `UNKNOWN`): `block.timestamp < deadline, <STR>` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/CVLByExample/Ecrecover/ManualMutation/VerifyBug1.sol#L30)
-- **Solidity** (`runtime_guard`, `UNKNOWN`): `block.timestamp < deadline, <STR>` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/CVLByExample/Ecrecover/ManualMutation/VerifyBug2.sol#L30)
+- record incoming_nonce as lastNonce[sender] on accept
+- stored nonces never decrease, so later accepted nonces stay above earlier ones
 
