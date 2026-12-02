@@ -9,7 +9,7 @@ module
 
 namespace InvariantDB.Core
 
-universe u v w
+universe u v w z
 
 /-- A labeled state transition system over `State` and action type `Act`. -/
 structure TransitionSystem (State : Type u) (Act : Type v) where
@@ -117,5 +117,49 @@ theorem ExceptSystem.isInvariant_of_exec {State : Type u} {Act : Type v} {Err : 
     (hstep : ∀ s a s', P s → es.exec s a = Except.ok s' → P s') :
     IsInvariant es.toTransitionSystem P :=
   (es.isInductive_of_exec hinit hstep).isInvariant
+
+/-- Interleaving product of two transition systems over disjoint action sums. -/
+def TransitionSystem.prod {State₁ : Type u} {Act₁ : Type v} {State₂ : Type w} {Act₂ : Type z}
+    (ts₁ : TransitionSystem State₁ Act₁) (ts₂ : TransitionSystem State₂ Act₂) :
+    TransitionSystem (State₁ × State₂) (Act₁ ⊕ Act₂) where
+  init s := ts₁.init s.1 ∧ ts₂.init s.2
+  step a s s' :=
+    match a with
+    | Sum.inl a₁ => ts₁.step a₁ s.1 s'.1 ∧ s'.2 = s.2
+    | Sum.inr a₂ => s'.1 = s.1 ∧ ts₂.step a₂ s.2 s'.2
+
+/-- First projection of a reachable product state is reachable in the first component. -/
+theorem Reachable.prod_fst {State₁ : Type u} {Act₁ : Type v} {State₂ : Type w} {Act₂ : Type z}
+    {ts₁ : TransitionSystem State₁ Act₁} {ts₂ : TransitionSystem State₂ Act₂}
+    {s : State₁ × State₂} (hreach : Reachable (ts₁.prod ts₂) s) : Reachable ts₁ s.1 := by
+  induction hreach with
+  | init hs => exact Reachable.init hs.1
+  | @step a _ _ _ hstep ih =>
+      cases a with
+      | inl a₁ => exact Reachable.step ih hstep.1
+      | inr a₂ => rw [hstep.1]; exact ih
+
+/-- Second projection of a reachable product state is reachable in the second component. -/
+theorem Reachable.prod_snd {State₁ : Type u} {Act₁ : Type v} {State₂ : Type w} {Act₂ : Type z}
+    {ts₁ : TransitionSystem State₁ Act₁} {ts₂ : TransitionSystem State₂ Act₂}
+    {s : State₁ × State₂} (hreach : Reachable (ts₁.prod ts₂) s) : Reachable ts₂ s.2 := by
+  induction hreach with
+  | init hs => exact Reachable.init hs.2
+  | @step a _ _ _ hstep ih =>
+      cases a with
+      | inl a₁ => rw [hstep.2]; exact ih
+      | inr a₂ => exact Reachable.step ih hstep.2
+
+/-- Inductive predicates compose cleanly over the interleaving product of two systems. -/
+theorem IsInductive.prod {State₁ : Type u} {Act₁ : Type v} {State₂ : Type w} {Act₂ : Type z}
+    {ts₁ : TransitionSystem State₁ Act₁} {ts₂ : TransitionSystem State₂ Act₂}
+    {P₁ : State₁ → Prop} {P₂ : State₂ → Prop}
+    (h₁ : IsInductive ts₁ P₁) (h₂ : IsInductive ts₂ P₂) :
+    IsInductive (ts₁.prod ts₂) (fun s => P₁ s.1 ∧ P₂ s.2) where
+  init_holds s hs := ⟨h₁.init_holds s.1 hs.1, h₂.init_holds s.2 hs.2⟩
+  step_preserves a s s' hs hstep := by
+    cases a with
+    | inl a₁ => exact ⟨h₁.step_preserves a₁ s.1 s'.1 hs.1 hstep.1, by rw [hstep.2]; exact hs.2⟩
+    | inr a₂ => exact ⟨by rw [hstep.1]; exact hs.1, h₂.step_preserves a₂ s.2 s'.2 hs.2 hstep.2⟩
 
 end InvariantDB.Core

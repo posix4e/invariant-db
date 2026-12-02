@@ -1,6 +1,7 @@
 # Lean 4 / Lake
 lean/.lake/
 lean/lake-packages/
+lean/InvariantDB/Generated/
 *.olean
 *.ilean
 *.olean.server

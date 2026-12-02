@@ -9,13 +9,30 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: lean
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install invariant-miner
+        run: pip install -e "./miner"
+
+      - name: Generate Lean bindings cross-check file
+        run: |
+          python -c "
+          from invariant_miner.snapshots import rebuild_db
+          from invariant_miner.lean_check import generate_bindings_check, check_canonical_coverage
+          conn = rebuild_db(':memory:', data_dir='data')
+          missing = check_canonical_coverage(conn)
+          assert not missing, f'Canonical invariants missing Lean bindings: {missing}'
+          n = generate_bindings_check(conn, 'lean/InvariantDB/Generated/BindingsCheck.lean')
+          print(f'Generated {n} Lean #check assertions')
+          "
 
       - name: Install elan
         shell: bash
@@ -24,7 +41,13 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Fetch Mathlib cache
+        working-directory: lean
         run: lake exe cache get
 
       - name: Build InvariantDB
+        working-directory: lean
         run: lake build
+
+      - name: Cross-validate DuckDB lean_bindings against Lean 4
+        working-directory: lean
+        run: lake env lean InvariantDB/Generated/BindingsCheck.lean

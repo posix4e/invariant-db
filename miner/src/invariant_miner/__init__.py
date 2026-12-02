@@ -1,6 +1,7 @@
-"""invariant-miner: mining, clustering, and DuckDB storage for invariant-db."""
+"""invariant-miner: mining, clustering, retrieval, and DuckDB storage for invariant-db."""
 
 from invariant_miner.db import DEFAULT_SCHEMA_PATH, init_db
+from invariant_miner.lean_check import check_canonical_coverage, generate_bindings_check
 from invariant_miner.models import (
     AgentInvariantCatalogEntry,
     CanonicalInvariant,
@@ -11,6 +12,8 @@ from invariant_miner.models import (
     MinedPredicate,
     Repo,
 )
+from invariant_miner.query import extract_code_signals, hybrid_query, materialize_vss_table
+from invariant_miner.snapshots import export_snapshots, load_snapshots, rebuild_db
 
 __all__ = [
     "DEFAULT_SCHEMA_PATH",
@@ -22,5 +25,13 @@ __all__ = [
     "LeanBinding",
     "MinedPredicate",
     "Repo",
+    "check_canonical_coverage",
+    "export_snapshots",
+    "extract_code_signals",
+    "generate_bindings_check",
+    "hybrid_query",
     "init_db",
+    "load_snapshots",
+    "materialize_vss_table",
+    "rebuild_db",
 ]
