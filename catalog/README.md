@@ -33,17 +33,17 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
 
 | Domain | Lean Module | Canonical Entries | Empirical Support |
 | --- | --- | ---: | ---: |
-| [Resource Allocation, Inventory & Booking](domains/allocation.md) (`allocation`) | `InvariantDB.Domains.Allocation` | 5 | 1589 |
-| [Auth, RBAC & Multi-Tenancy](domains/auth.md) (`auth`) | `InvariantDB.Domains.Auth` | 6 | 978 |
-| [Distributed Protocols & Consensus](domains/consensus.md) (`consensus`) | `InvariantDB.Domains.Consensus` | 3 | 247 |
-| [Bottom-Up Empirical Domain Templates](domains/discovered.md) (`discovered`) | `InvariantDB.Domains.Discovered` | 3 | 735 |
-| [Financial Ledgers & Accounting](domains/ledger.md) (`ledger`) | `InvariantDB.Domains.Ledger` | 7 | 1486 |
-| [Caches, Storage & Serialization](domains/storage.md) (`storage`) | `InvariantDB.Domains.Storage` | 3 | 538 |
-| [Workflows & State Machines](domains/workflow.md) (`workflow`) | `InvariantDB.Domains.Workflow` | 2 | 116 |
-| [Accounting](domains/accounting.md) (`accounting`) | `InvariantDB.Domains` | 1 | 70 |
-| [Pricing Slippage](domains/pricing_slippage.md) (`pricing_slippage`) | `InvariantDB.Domains` | 1 | 360 |
-| [Rate Limiting](domains/rate_limiting.md) (`rate_limiting`) | `InvariantDB.Domains` | 1 | 232 |
-| [Replay Security](domains/replay_security.md) (`replay_security`) | `InvariantDB.Domains` | 1 | 143 |
+| [Resource Allocation, Inventory & Booking](domains/allocation.md) (`allocation`) | `InvariantDB.Domains.Allocation` | 5 | 215 |
+| [Auth, RBAC & Multi-Tenancy](domains/auth.md) (`auth`) | `InvariantDB.Domains.Auth` | 6 | 469 |
+| [Distributed Protocols & Consensus](domains/consensus.md) (`consensus`) | `InvariantDB.Domains.Consensus` | 3 | 353 |
+| [Bottom-Up Empirical Domain Templates](domains/discovered.md) (`discovered`) | `InvariantDB.Domains.Discovered` | 3 | 136 |
+| [Financial Ledgers & Accounting](domains/ledger.md) (`ledger`) | `InvariantDB.Domains.Ledger` | 7 | 778 |
+| [Caches, Storage & Serialization](domains/storage.md) (`storage`) | `InvariantDB.Domains.Storage` | 3 | 437 |
+| [Workflows & State Machines](domains/workflow.md) (`workflow`) | `InvariantDB.Domains.Workflow` | 2 | 185 |
+| [Accounting](domains/accounting.md) (`accounting`) | `InvariantDB.Domains` | 1 | 209 |
+| [Pricing Slippage](domains/pricing_slippage.md) (`pricing_slippage`) | `InvariantDB.Domains` | 1 | 55 |
+| [Rate Limiting](domains/rate_limiting.md) (`rate_limiting`) | `InvariantDB.Domains` | 1 | 0 |
+| [Replay Security](domains/replay_security.md) (`replay_security`) | `InvariantDB.Domains` | 1 | 81 |
 
 ---
 
@@ -51,23 +51,23 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
 
 | Cluster ID | Label | Structural Hint | Domains | Members |
 | --- | --- | --- | --- | ---: |
-| `cluster:df1cbeb7fe32` | Bounded guard on await, fc, prop | `Bounded` | `general` | 294 |
-| `cluster:1a21671aca74` | Bounded guard on fc, property, arb | `Bounded` | `replay_security` | 197 |
-| `cluster:0d301bf53af8` | Bounded guard on minimal, v1, runner | `Bounded` | `storage` | 61 |
-| `cluster:5ccd4221fa02` | Bounded guard on ok | `Bounded` | `general` | 60 |
-| `cluster:0d07b159df83` | Bounded guard on decreases | `Bounded` | `general` | 59 |
-| `cluster:c83987006511` | Bounded guard on requires | `Bounded` | `general` | 57 |
-| `cluster:6037e32d1fca` | NonNegative guard on is, isinstance, coro | `NonNegative` | `workflow` | 55 |
-| `cluster:c1d461a1faa6` | Bounded guard on given, st, min | `Bounded` | `general` | 50 |
-| `cluster:9050e05b915a` | Bounded guard on fc, property, nat | `Bounded` | `general` | 48 |
-| `cluster:9928db354eec` | Bounded guard on in, out, all | `Bounded` | `workflow`, `consensus`, `storage` | 47 |
-| `cluster:9d1200f593ee` | Bounded guard on num, minimal, lambda | `Bounded` | `storage` | 47 |
-| `cluster:c6db3258b6e1` | Bounded guard on ensures | `Bounded` | `general` | 47 |
-| `cluster:25ea6d49a1c5` | Conserved guard on requires, valid, ensures | `Conserved` | `storage` | 46 |
-| `cluster:f4086e739642` | Bounded guard on given, st, integers | `Bounded` | `general` | 45 |
-| `cluster:29e78786e709` | Referential guard on accounts, length, erc3643 | `Referential` | `ledger` | 42 |
-| `cluster:51920344d112` | NonNegative guard on counts, f32, vec | `NonNegative` | `workflow` | 42 |
-| `cluster:61511fdda005` | Bounded guard on check, subject, id | `Bounded` | `general` | 42 |
-| `cluster:a7044a166637` | NonNegative guard on theorem, inverse, left | `NonNegative` | `workflow` | 42 |
-| `cluster:ca9a696bc23a` | Bounded guard on requires, length0, length1 | `Bounded` | `general` | 40 |
-| `cluster:eeccb53671f0` | Bounded guard on result, is, err | `Bounded` | `general` | 39 |
+| `cluster:726c2cdb031a` | Solidity low-level call success & reentrancy guards | `Exclusive` | `ledger`, `security` | 60 |
+| `cluster:0d07b159df83` | Verus loop & recursion termination measures (decreases) | `Monotonic` | `formal` | 59 |
+| `cluster:c83987006511` | Verus numeric function preconditions (requires) | `Bounded` | `formal` | 57 |
+| `cluster:c33c5840e815` | Checked arithmetic overflow/underflow guards (SafeMath) | `Bounded` | `ledger`, `arithmetic` | 56 |
+| `cluster:b8d45693443d` | Solidity non-zero owner & approver address guards | `Referential` | `auth`, `ledger` | 49 |
+| `cluster:c6db3258b6e1` | Verus return-value equality postconditions (ensures) | `Conserved` | `formal` | 47 |
+| `cluster:11683d0bcf58` | SEV-SNP attestation report ABI struct field-offset invariants | `Conserved` | `storage`, `security` | 42 |
+| `cluster:61511fdda005` | SQL CHECK column inequality & numeric range constraints | `Bounded` | `storage`, `sql` | 42 |
+| `cluster:01d2a7b31812` | Dafny division & index-bound postconditions | `Bounded` | `formal`, `arithmetic` | 40 |
+| `cluster:3abf9b36d5c5` | Dafny algebraic & non-empty collection preconditions | `Referential` | `formal` | 40 |
+| `cluster:ca9a696bc23a` | Dafny positive integer & array-length preconditions | `NonNegative` | `formal` | 40 |
+| `cluster:ce301c8aa6d2` | Lean 4 string/UTF-8 fold validity preservation theorems | `Referential` | `formal`, `storage` | 36 |
+| `cluster:fe18aa4fcfda` | Async future poll-pending readiness invariants | `Monotonic` | `concurrency` | 36 |
+| `cluster:92a0568ee650` | Verus implication & predicate-preservation postconditions | `Referential` | `formal` | 35 |
+| `cluster:fe8674687de3` | Secret & PII debug-formatting redaction invariants | `Frame` | `security`, `privacy` | 33 |
+| `cluster:368dee6ea0d1` | Solidity non-zero initial admin & royalty receiver guards | `Referential` | `auth`, `ledger` | 32 |
+| `cluster:6938c4cd3481` | Verus functional postcondition implications | `Conserved` | `formal` | 32 |
+| `cluster:7af0f550847a` | Bit-shift width & integer range guards (bugfix diffs) | `Bounded` | `arithmetic` | 32 |
+| `cluster:8b742133b025` | Dafny/Verus universally quantified arithmetic postconditions | `Conserved` | `formal` | 31 |
+| `cluster:c14c95db8593` | Solidity bit-width upper-bound guards (x < 1 << N) | `Bounded` | `arithmetic` | 31 |

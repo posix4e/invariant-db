@@ -8,4 +8,4 @@
 
 | Invariant ID | Name | Domains | Empirical Support | Lean Symbols |
 | --- | --- | --- | ---: | --- |
-| `storage.codec_roundtrip_and_wal` | Codec Round-Trip & Append-Only Log Monotonicity | `storage` | 221 | `InvariantDB.Domains.Storage.CodecSpec`, `InvariantDB.Domains.Storage.Example.frame_codec_roundtrip` |
+| `storage.codec_roundtrip_and_wal` | Codec Round-Trip & Append-Only Log Monotonicity | `storage` | 115 | `InvariantDB.Domains.Storage.CodecSpec`, `InvariantDB.Domains.Storage.Example.frame_codec_roundtrip` |

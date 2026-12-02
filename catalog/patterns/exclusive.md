@@ -8,5 +8,5 @@
 
 | Invariant ID | Name | Domains | Empirical Support | Lean Symbols |
 | --- | --- | --- | ---: | --- |
-| `consensus.quorum_agreement` | Majority-Quorum Agreement & Monotonic Epochs | `consensus` | 21 | `InvariantDB.Domains.Consensus.Example.quorum_agreement`, `InvariantDB.Domains.Consensus.quorum_intersection` |
-| `core.exclusive_ownership` | Exclusive Resource Ownership | `allocation`, `consensus`, `auth` | 163 | `InvariantDB.Core.Patterns.Exclusive` |
+| `consensus.quorum_agreement` | Majority-Quorum Agreement & Monotonic Epochs | `consensus` | 91 | `InvariantDB.Domains.Consensus.Example.quorum_agreement`, `InvariantDB.Domains.Consensus.quorum_intersection` |
+| `core.exclusive_ownership` | Exclusive Resource Ownership | `allocation`, `consensus`, `auth` | 29 | `InvariantDB.Core.Patterns.Exclusive` |

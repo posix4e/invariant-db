@@ -6,7 +6,7 @@
 ## Kondo Regular Invariants (Message / Monotonicity / Ownership) (`consensus.kondo_regular_invariants`)
 
 - **Structural Pattern**: [`Referential`](../patterns/referential.md)
-- **Empirical Predicate Support**: 63
+- **Empirical Predicate Support**: 233
 - **Summary**: Protocol safety decomposed into received-implies-sent messages, monotonic counters, and exclusive ownership.
 - **Formal Sketch**: `MessageInvariant received sent ∧ OwnershipInvariant owns`
 - **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.MessageInvariant`
@@ -28,14 +28,14 @@
 
 ### Empirical GitHub Evidence
 
-- **Certora** (`formal_spec`, `MIT`): `invariant cleanStorageExecutor(uint256 index)` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/Account.spec#L56)
-- **Certora** (`formal_spec`, `MIT`): `invariant cleanStorageValidator(uint256 index)` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/Account.spec#L46)
-- **Certora** (`formal_spec`, `MIT`): `invariant indexedContainedExecutor(uint256 index)` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/Account.spec#L75)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/YoYo/YoYoPruning.tla#L77)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/Prisoners/Prisoners.tla#L83)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `TypeOK ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/locks_auxiliary_vars/Peterson.tla#L85)
 
 ## Majority-Quorum Agreement & Monotonic Epochs (`consensus.quorum_agreement`)
 
 - **Structural Pattern**: [`Exclusive`](../patterns/exclusive.md)
-- **Empirical Predicate Support**: 21
+- **Empirical Predicate Support**: 91
 - **Summary**: Any two majority quorums intersect, preventing conflicting decisions while epochs advance monotonically.
 - **Formal Sketch**: `IsInvariant ts (Agreement decided) ∧ MonotonicEpoch ts epoch`
 - **Verified Lean 4 Symbols**: `InvariantDB.Domains.Consensus.Example.quorum_agreement`, `InvariantDB.Domains.Consensus.quorum_intersection`
@@ -60,14 +60,14 @@
 
 ### Empirical GitHub Evidence
 
-- **TLA+** (`formal_spec`, `UNKNOWN`): `RealInv ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/ewd998/EWD998ChanID_export.tla#L30)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `BasicInv ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/lamport_mutex/LamportMutex_proofs.tla#L283)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `FlushInv ==` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/barriers/Barriers.tla#L238)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/TeachingConcurrency/Simple.tla#L114)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/Paxos/Paxos.tla#L203)
+- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/LoopInvariance/SumSequence.tla#L126)
 
 ## Exclusive Resource Ownership (`core.exclusive_ownership`)
 
 - **Structural Pattern**: [`Exclusive`](../patterns/exclusive.md)
-- **Empirical Predicate Support**: 163
+- **Empirical Predicate Support**: 29
 - **Summary**: At most one principal holds or owns a resource at any reachable state.
 - **Formal Sketch**: `IsInvariant ts (Exclusive holds)`
 - **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Exclusive`
@@ -88,7 +88,7 @@
 
 ### Empirical GitHub Evidence
 
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/TeachingConcurrency/Simple.tla#L114)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/Paxos/Paxos.tla#L203)
-- **TLA+** (`formal_spec`, `UNKNOWN`): `Inv == /\ TypeOK` — [source](https://github.com/tlaplus/Examples/blob/984af672f76467c5d43b699b3f0e3290c300e7a0/specifications/LoopInvariance/SumSequence.tla#L126)
+- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L242)
+- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L199)
+- **Rust** (`runtime_guard`, `Apache-2.0`): `!x.is_locked()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/forc-util/src/fs_locking.rs#L215)
 

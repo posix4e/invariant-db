@@ -8,7 +8,7 @@
 
 | Invariant ID | Name | Domains | Empirical Support | Lean Symbols |
 | --- | --- | --- | ---: | --- |
-| `auth.no_privilege_escalation` | No Privilege Escalation | `auth` | 639 | `InvariantDB.Domains.Auth.Example.rbac_no_escalation`, `InvariantDB.Domains.Auth.NoPrivilegeEscalation` |
-| `discovered.rate_limit_token_bucket` | Bounded Token-Bucket Rate Limiting | `discovered`, `rate_limiting` | 232 | `InvariantDB.Domains.Discovered.Example.gateway_tokens_bounded`, `InvariantDB.Domains.Discovered.TokenBucketBounded` |
-| `discovered.slippage_and_rollout_bounds` | Slippage Min-Output & Feature Rollout Bounds | `discovered`, `pricing_slippage`, `ledger` | 360 | `InvariantDB.Domains.Discovered.RolloutPercentBounded`, `InvariantDB.Domains.Discovered.SlippageGuard` |
-| `ledger.pending_holds_bounded` | Pending Holds Within Balance | `ledger`, `allocation` | 516 | `InvariantDB.Domains.Ledger.Example.double_entry_hold_bound`, `InvariantDB.Domains.Ledger.HoldLedgerInvariant` |
+| `auth.no_privilege_escalation` | No Privilege Escalation | `auth` | 209 | `InvariantDB.Domains.Auth.Example.rbac_no_escalation`, `InvariantDB.Domains.Auth.NoPrivilegeEscalation` |
+| `discovered.rate_limit_token_bucket` | Bounded Token-Bucket Rate Limiting | `discovered`, `rate_limiting` | 0 | `InvariantDB.Domains.Discovered.Example.gateway_tokens_bounded`, `InvariantDB.Domains.Discovered.TokenBucketBounded` |
+| `discovered.slippage_and_rollout_bounds` | Slippage Min-Output & Feature Rollout Bounds | `discovered`, `pricing_slippage`, `ledger` | 55 | `InvariantDB.Domains.Discovered.RolloutPercentBounded`, `InvariantDB.Domains.Discovered.SlippageGuard` |
+| `ledger.pending_holds_bounded` | Pending Holds Within Balance | `ledger`, `allocation` | 57 | `InvariantDB.Domains.Ledger.Example.double_entry_hold_bound`, `InvariantDB.Domains.Ledger.HoldLedgerInvariant` |

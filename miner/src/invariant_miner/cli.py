@@ -10,6 +10,7 @@ from typing import Any
 
 import duckdb
 
+from invariant_miner.cluster_review import apply_cluster_labels, dump_clusters_for_review
 from invariant_miner.db import init_db
 from invariant_miner.exporter import export_catalog_clean, verify_catalog_up_to_date
 from invariant_miner.lean_check import check_canonical_coverage, generate_bindings_check
@@ -253,6 +254,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output Lean file path.",
     )
 
+    dc = sub.add_parser(
+        "dump-clusters", parents=[json_parent], help="Dump empirical clusters with samples for LLM review."
+    )
+    dc.add_argument("--out", required=True, help="Output JSON file path.")
+    dc.add_argument("--max-samples", type=int, default=5, help="Representative samples per cluster.")
+
+    ac = sub.add_parser(
+        "apply-cluster-labels",
+        parents=[json_parent],
+        help="Apply LLM-reviewed cluster labels/links and re-export data/ snapshots.",
+    )
+    ac.add_argument("labels_json", help="Path to LLM-curated cluster labels JSON.")
+
     sub.add_parser("mcp", parents=[json_parent], help="Run JSON-RPC 2.0 stdio MCP server.")
     return parser
 
@@ -348,6 +362,23 @@ def main(argv: list[str] | None = None) -> int:
                 _emit({"status": "missing_bindings", "uncovered": uncovered, "checked": count}, args.json)
                 return 1
             _emit({"status": "ok", "checked": count, "out": args.out}, args.json)
+            return 0
+
+        if args.command == "dump-clusters":
+            count = dump_clusters_for_review(conn, args.out, max_samples=args.max_samples)
+            _emit({"status": "dumped", "clusters": count, "out": args.out}, args.json)
+            return 0
+
+        if args.command == "apply-cluster-labels":
+            conn.close()
+            # Open writable in-memory DB from data/, apply labels, and export back to data/
+            rw_conn = rebuild_db(":memory:", data_dir=data_dir, embeddings_dir=emb_dir)
+            try:
+                stats = apply_cluster_labels(rw_conn, args.labels_json)
+                export_snapshots(rw_conn, data_dir=data_dir)
+            finally:
+                rw_conn.close()
+            _emit({"status": "applied", **stats}, args.json)
             return 0
     finally:
         conn.close()

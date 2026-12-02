@@ -8,4 +8,4 @@
 
 | Invariant ID | Name | Domains | Empirical Support | Lean Symbols |
 | --- | --- | --- | ---: | --- |
-| `allocation.capacity_and_disjoint_bookings` | Capacity Bound & Disjoint Interval Bookings | `allocation` | 26 | `InvariantDB.Domains.Allocation.CapacityBound`, `InvariantDB.Domains.Allocation.DisjointBookings` |
+| `allocation.capacity_and_disjoint_bookings` | Capacity Bound & Disjoint Interval Bookings | `allocation` | 98 | `InvariantDB.Domains.Allocation.CapacityBound`, `InvariantDB.Domains.Allocation.DisjointBookings` |

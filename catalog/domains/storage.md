@@ -6,7 +6,7 @@
 ## Idempotent Retry Handling (`core.idempotent_action`)
 
 - **Structural Pattern**: [`Idempotent`](../patterns/idempotent.md)
-- **Empirical Predicate Support**: 0
+- **Empirical Predicate Support**: 76
 - **Summary**: Repeating an action or webhook retry produces no further state change.
 - **Formal Sketch**: `Idempotent ts action`
 - **Verified Lean 4 Symbols**: `InvariantDB.Domains.Workflow.Example.order_pay_idempotent`
@@ -26,10 +26,16 @@
 - deduplication set of processed keys
 - no-op on already-applied key
 
+### Empirical GitHub Evidence
+
+- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[1].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L6134)
+- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[2].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L265)
+- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[0].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L232)
+
 ## Codec Round-Trip & Append-Only Log Monotonicity (`storage.codec_roundtrip_and_wal`)
 
 - **Structural Pattern**: [`RoundTrip`](../patterns/roundtrip.md)
-- **Empirical Predicate Support**: 221
+- **Empirical Predicate Support**: 115
 - **Summary**: Serialization round-trips losslessly while append-only WAL logs never shrink.
 - **Formal Sketch**: `CodecSpec encode decode`
 - **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.CodecSpec`, `InvariantDB.Domains.Storage.Example.frame_codec_roundtrip`
@@ -54,14 +60,14 @@
 
 ### Empirical GitHub Evidence
 
-- **Rust** (`runtime_guard`, `Apache-2.0`): `fields.len(), resolved_fields.len()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/sway-core/src/abi_generation/abi_str.rs#L44)
-- **Rust** (`runtime_guard`, `Apache-2.0`): `fields.len(), resolved_fields.len()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/sway-core/src/abi_generation/evm_abi.rs#L42)
-- **Rust** (`runtime_guard`, `Apache-2.0`): `element_types.len() == contents.len()` — [source](https://github.com/FuelLabs/sway/blob/2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c/sway-core/src/ir_generation/const_eval.rs#L744)
+- **Lean** (`formal_spec`, `Apache-2.0`): `theorem liftOfRightInverse_comp (hf : Function.RightInverse f_inv f)` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Subgroup/Basic.lean#L972)
+- **Lean** (`formal_spec`, `Apache-2.0`): `theorem eq_liftOfRightInverse (hf : Function.RightInverse f_inv f) (g : G₁ →* G₃)` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Subgroup/Basic.lean#L977)
+- **Lean** (`formal_spec`, `Apache-2.0`): `theorem leftInverse_mul_right_inv_mul (c : G) :` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Basic.lean#L788)
 
 ## Secondary-Index Referential Integrity (`storage.secondary_index_referential`)
 
 - **Structural Pattern**: [`Referential`](../patterns/referential.md)
-- **Empirical Predicate Support**: 317
+- **Empirical Predicate Support**: 246
 - **Summary**: Every secondary-index entry references an existing primary record and clean caches match backing storage.
 - **Formal Sketch**: `IsInvariant ts (SecondaryIndexSpec indexedKeys primaryKeys)`
 - **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.Example.indexed_store_referential`, `InvariantDB.Domains.Storage.SecondaryIndexSpec`

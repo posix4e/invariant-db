@@ -1,125 +1,78 @@
-{"cluster_id": "cluster:cd99621fdbd9", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1a1aca555bd8", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:268889cd9995", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:286e28adb61a", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ac97970b3e06", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:e761ea2d0b37", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f4a2f7984b0c", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:fc946ceda4ab", "invariant_id": "allocation.reservation_conservation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f30d2e63c214", "invariant_id": "auth.capability_revocation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:01d2a7b31812", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:0351ddfcfa07", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1578b6afbf92", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:16c11ff5b051", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:368dee6ea0d1", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:3abb4feb4280", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:5fb95496f56d", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:6a576d300705", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:726c2cdb031a", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:7dbd8a742e9a", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:8109f7dfb09c", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:82d69b8883de", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:974b80bbe676", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a757117a74e8", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ad509eb37d07", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:b8d45693443d", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:c21ce6277bd2", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:d8ff6e5f5b78", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f247d15ec084", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f3013408d4c8", "invariant_id": "auth.no_privilege_escalation", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:98f41b86f453", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:c3ed13ec9001", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:fb9ca7f2a399", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:5bb887e1adb1", "invariant_id": "consensus.quorum_agreement", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:0f0873bbb847", "invariant_id": "core.exclusive_ownership", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1a2b4cccd192", "invariant_id": "core.exclusive_ownership", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:912dc10fd086", "invariant_id": "core.exclusive_ownership", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a62f6bf3ce61", "invariant_id": "core.exclusive_ownership", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:be27eb0dba40", "invariant_id": "core.exclusive_ownership", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1147171ce64e", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:2175d88a7cc1", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:44a8c885ebc6", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:4fc0b09550be", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:75da8f9138a7", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:8f445c781311", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:9d34fdae39a2", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:bbb3641fe637", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ca1ff2b08579", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f20b8269b24f", "invariant_id": "discovered.rate_limit_token_bucket", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:11683d0bcf58", "invariant_id": "discovered.replay_protection", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:3d2c77ffb977", "invariant_id": "discovered.replay_protection", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:8ade270085cd", "invariant_id": "discovered.replay_protection", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:9bdedd28123f", "invariant_id": "discovered.replay_protection", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:0eca7037a3c9", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1684905f99c1", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:1aba3038763a", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:3a24dacfcb62", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:4d34f7d7f704", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:5b25ae09ddc8", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:779f3cf93078", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:9b276b777593", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:9be7d995c150", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a32970a35058", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ab2e1be58e27", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:d7eea8200728", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:e8748d32636f", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:e963b1412764", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:eb3161ef028d", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f7022c249503", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:62aeb6bd611c", "invariant_id": "ledger.conserved_total_supply", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:62f9d2ecfc04", "invariant_id": "ledger.conserved_total_supply", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:c9f3e2208936", "invariant_id": "ledger.conserved_total_supply", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:0c2f6f6bc7f7", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:23516a7765df", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:2f3fded57825", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:3133c7d3d05c", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:34ed42abe541", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:375b04c6fe4e", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:3ad1c76d30bf", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:548b3a321a0f", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:567390560252", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:6117b7d44ed8", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:69ff589802ac", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:84c66788d24a", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:92117f121077", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a846c78316c1", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ade90d61e9f6", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:cd96947e38fd", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:de5d04b66465", "invariant_id": "ledger.non_negative_balances", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:102c544a0f1a", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:104185641bf8", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:3abf9b36d5c5", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:42d480b8c4b1", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:4bb76183a873", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:50031d5c5643", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:68aaed2e75be", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:997a1f7937fa", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a4cf85f0a6e9", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:a6d4adf5941f", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:b1a660f80376", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:c33c5840e815", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ee440d363eda", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f55bf224e075", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:fe8674687de3", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ffff6dd84eac", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:394e906802ab", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:62f530dcce6b", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:65e8e7d7540c", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ea52b5d241dd", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:f11cd058bd2b", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:05138c590150", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:155c4c825e54", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:1acd0ae0c281", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:4c68a16b330b", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:7624c9ea9a84", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:7bb073bf495b", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:8dfbe48a985f", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:bca51e12ac0f", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:c8daae7de9f4", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:ce301c8aa6d2", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:ed34766f8fef", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:f078d9dc203f", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:f60843bff19b", "invariant_id": "storage.secondary_index_referential", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=1.00)"}
-{"cluster_id": "cluster:28a516948b96", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:6854b9c69ed9", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
-{"cluster_id": "cluster:cf017d984e4b", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "Auto-linked via structural_pattern + domain overlap (score=0.75)"}
+{"cluster_id": "cluster:5d7fa63d179c", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:974b80bbe676", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:b92c94ec74a8", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f55bf224e075", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:ffff6dd84eac", "invariant_id": "allocation.capacity_and_disjoint_bookings", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:6a576d300705", "invariant_id": "auth.capability_revocation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:23516a7765df", "invariant_id": "auth.no_privilege_escalation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:5fb95496f56d", "invariant_id": "auth.no_privilege_escalation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:62aeb6bd611c", "invariant_id": "auth.no_privilege_escalation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:cd96947e38fd", "invariant_id": "auth.no_privilege_escalation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:07d8d27ad18d", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:42d480b8c4b1", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:5bb887e1adb1", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:5ccd4221fa02", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:5e20d6dbb546", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:7fcbebe61c9b", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:ef7ca84775da", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f1d00f13dc51", "invariant_id": "consensus.kondo_regular_invariants", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:102c544a0f1a", "invariant_id": "consensus.quorum_agreement", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:5bfb8ca47b37", "invariant_id": "consensus.quorum_agreement", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:be27eb0dba40", "invariant_id": "consensus.quorum_agreement", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:e6505fda9076", "invariant_id": "consensus.quorum_agreement", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:2175d88a7cc1", "invariant_id": "core.exclusive_ownership", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:8e120032c48c", "invariant_id": "core.exclusive_ownership", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:25ea6d49a1c5", "invariant_id": "core.frame_isolation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:4c68a16b330b", "invariant_id": "core.frame_isolation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:8109f7dfb09c", "invariant_id": "core.frame_isolation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:ca1ff2b08579", "invariant_id": "core.frame_isolation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f211eb6d745b", "invariant_id": "core.frame_isolation", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:cf017d984e4b", "invariant_id": "core.idempotent_action", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:19d027ac2961", "invariant_id": "discovered.replay_protection", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:ade90d61e9f6", "invariant_id": "discovered.replay_protection", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:c200671fd43e", "invariant_id": "discovered.replay_protection", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:d8ff6e5f5b78", "invariant_id": "discovered.replay_protection", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:9b27369d6f3e", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:a757117a74e8", "invariant_id": "discovered.slippage_and_rollout_bounds", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:268889cd9995", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:286e28adb61a", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:34ed42abe541", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:69ff589802ac", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:a846c78316c1", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:be91e4e1bfab", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:de5d04b66465", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f7022c249503", "invariant_id": "ledger.conserved_total_supply", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:1a1aca555bd8", "invariant_id": "ledger.fee_and_issuance_accounting", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:375b04c6fe4e", "invariant_id": "ledger.fee_and_issuance_accounting", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:4fc0b09550be", "invariant_id": "ledger.fee_and_issuance_accounting", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:8f445c781311", "invariant_id": "ledger.fee_and_issuance_accounting", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:c9f3e2208936", "invariant_id": "ledger.fee_and_issuance_accounting", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:567390560252", "invariant_id": "ledger.non_negative_balances", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:9b276b777593", "invariant_id": "ledger.non_negative_balances", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:62f9d2ecfc04", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:92117f121077", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:997a1f7937fa", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:bd2a31b3f35c", "invariant_id": "ledger.pending_holds_bounded", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:28a516948b96", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:4d34f7d7f704", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:a7044a166637", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:d0d31a1fd889", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f51f38bb7f27", "invariant_id": "storage.codec_roundtrip_and_wal", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:05138c590150", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:155c4c825e54", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:23f6e1636c28", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:7bb073bf495b", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:8dfbe48a985f", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:9bfca9d63657", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:9f7ca046ac1e", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:a58418dd7108", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:c21ce6277bd2", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:c3ed13ec9001", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:c8daae7de9f4", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:ed34766f8fef", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f078d9dc203f", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:f60843bff19b", "invariant_id": "storage.secondary_index_referential", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:0c2f6f6bc7f7", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:0ebf79449321", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:3a24dacfcb62", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "LLM-synthesized semantic alignment"}
+{"cluster_id": "cluster:bb290bb0a831", "invariant_id": "workflow.terminal_and_legal_transitions", "support_notes": "LLM-synthesized semantic alignment"}

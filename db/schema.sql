@@ -131,7 +131,8 @@ LEFT JOIN lean_stats AS ls
     ON ls.invariant_id = ci.invariant_id;
 
 -- Tier 2 open empirical clusters: clusters not yet promoted/linked into
--- canonical_invariants, directly queryable by agents as informal evidence.
+-- canonical_invariants (excluding quarantined Noise clusters), directly queryable
+-- by agents as informal evidence.
 CREATE OR REPLACE VIEW v_agent_unmapped_clusters AS
 SELECT
     ic.cluster_id,
@@ -146,4 +147,5 @@ SELECT
 FROM invariant_clusters AS ic
 LEFT JOIN invariant_cluster_links AS icl
     ON icl.cluster_id = ic.cluster_id
-WHERE icl.cluster_id IS NULL;
+WHERE icl.cluster_id IS NULL
+  AND COALESCE(ic.structural_hint, '') <> 'Noise';
