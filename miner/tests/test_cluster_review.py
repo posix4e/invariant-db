@@ -68,6 +68,7 @@ def test_dump_and_apply_cluster_labels_with_noise_exclusion(tmp_path: Path) -> N
                         "structural_hint": "NonNegative",
                         "domain_hints": ["ledger"],
                         "canonical_invariant_id": "ledger.non_negative_balances",
+                        "rationale": "Every sample requires balance >= amount before a debit.",
                         "is_noise": False,
                     },
                     {
@@ -97,12 +98,81 @@ def test_dump_and_apply_cluster_labels_with_noise_exclusion(tmp_path: Path) -> N
         assert stats == {"updated": 3, "noise_tagged": 1, "linked": 1, "unmapped_signal": 1}
 
         # Noise cluster must be unlinked AND excluded from v_agent_unmapped_clusters
-        unmapped = conn.execute("SELECT cluster_id, label FROM v_agent_unmapped_clusters").fetchall()
+        unmapped = conn.execute(
+            "SELECT cluster_id, label FROM v_agent_unmapped_clusters"
+        ).fetchall()
         assert unmapped == [("c-unmapped", "New arithmetic range guard")]
 
         linked = conn.execute(
             "SELECT invariant_id, cluster_id FROM invariant_cluster_links"
         ).fetchall()
         assert linked == [("ledger.non_negative_balances", "c-signal")]
+    finally:
+        conn.close()
+
+
+def test_apply_cluster_labels_rejects_invalid_files(tmp_path: Path) -> None:
+    """Unknown ids, bad patterns and unexplained links are rejected before anything changes."""
+    import pytest
+
+    from invariant_miner.db import init_db
+
+    conn = init_db(":memory:")
+    try:
+        conn.execute(
+            "INSERT INTO canonical_invariants (invariant_id, name, structural_pattern, summary) "
+            "VALUES ('ledger.non_negative_balances', 'NonNeg', 'NonNegative', 's')"
+        )
+        conn.execute(
+            "INSERT INTO invariant_clusters (cluster_id, algorithm, label, structural_hint) "
+            "VALUES ('c1', 'hdbscan', 'old label', 'Bounded'), ('c2', 'hdbscan', 'old2', 'Bounded')"
+        )
+        bad = [
+            {"cluster_id": "c1", "label": "x", "structural_hint": "NotAPattern"},
+            {"cluster_id": "c-ghost", "label": "x", "structural_hint": "Bounded"},
+            {
+                "cluster_id": "c2",
+                "label": "x",
+                "structural_hint": "Bounded",
+                "canonical_invariant_id": "does.not.exist",
+            },
+            {
+                "cluster_id": "c2",
+                "label": "",
+                "structural_hint": "NonNegative",
+                "canonical_invariant_id": "ledger.non_negative_balances",
+            },
+        ]
+        path = tmp_path / "bad.json"
+        path.write_text(json.dumps(bad), encoding="utf-8")
+        with pytest.raises(ValueError) as err:
+            apply_cluster_labels(conn, path)
+        message = str(err.value)
+        for needle in (
+            "NotAPattern",
+            "c-ghost: no such cluster",
+            "does.not.exist",
+            "listed more than once",
+            "empty label",
+            "needs a rationale",
+        ):
+            assert needle in message
+        # nothing was changed
+        assert conn.execute("SELECT label FROM invariant_clusters ORDER BY 1").fetchall() == [
+            ("old label",),
+            ("old2",),
+        ]
+
+        partial = tmp_path / "partial.json"
+        partial.write_text(
+            json.dumps([{"cluster_id": "c1", "label": "ok", "structural_hint": "Bounded"}]),
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="c2: cluster has no entry"):
+            apply_cluster_labels(conn, partial, require_full_coverage=True)
+
+        (tmp_path / "junk.json").write_text('"just a string"', encoding="utf-8")
+        with pytest.raises(ValueError):
+            apply_cluster_labels(conn, tmp_path / "junk.json")
     finally:
         conn.close()

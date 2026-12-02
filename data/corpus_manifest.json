@@ -1,0 +1,497 @@
+{
+  "version": 1,
+  "description": "Pinned corpus mined into data/mined/. Re-mine with: python -m invariant_miner.harvest --clones-dir <dir>. Paths under test, fixture, sample, benchmark and tooling directories are excluded by the extractor for every repository; the per-repository `exclude` globs remove verifier/PBT self-tests, vendored code and generated code.",
+  "max_predicates_per_repo": 800,
+  "max_files_per_repo": 6000,
+  "repos": [
+    {
+      "repo": "aave/aave-v3-core",
+      "domain_hint": "ledger",
+      "commit": "782f51917056a53a2c228701058a6c3fb233684a"
+    },
+    {
+      "repo": "apache/casbin",
+      "domain_hint": "auth",
+      "commit": "fa4023fd7d02d9b7d023515e76b19b3be637f613"
+    },
+    {
+      "repo": "apache/casbin-pycasbin",
+      "domain_hint": "auth",
+      "commit": "66d2766967cba34901dc5bcaf22bfe02dfbe961c"
+    },
+    {
+      "repo": "apache/kafka",
+      "domain_hint": "storage",
+      "commit": "fbc82cef526246549b78c591de8b12a5c60a8bee",
+      "exclude": [
+        "trogdor/**",
+        "**/jmh/**",
+        "jmh-benchmarks/**",
+        "**/generated/**",
+        "examples/**"
+      ],
+      "note": "Fault-injection and benchmark harnesses are excluded."
+    },
+    {
+      "repo": "Azure/azure-cosmos-tla",
+      "domain_hint": "consensus",
+      "commit": "a8357c9c0a8d0ed710c68a64bc3a9ed0dc860a8a"
+    },
+    {
+      "repo": "calcom/cal.diy",
+      "domain_hint": "allocation",
+      "commit": "ae027bb70e694e2d2c44569f398d6cbcee0389b1",
+      "exclude": [
+        "apps/docs/**",
+        "**/playwright/**",
+        "example-apps/**"
+      ]
+    },
+    {
+      "repo": "Certora/Examples",
+      "domain_hint": "ledger",
+      "commit": "6348aa1c33585bf08bdb3b49bdb781f165335095",
+      "exclude": [
+        "CVLByExample/**",
+        "CLIFlags/**",
+        "FoundryIntegration/**",
+        "RevertConditions/**",
+        "**/forge-std/**",
+        "**/lib/**",
+        "**/node_modules/**"
+      ],
+      "note": "Language-feature demos are excluded; the DeFi protocol specs and the real-bug reproductions are kept."
+    },
+    {
+      "repo": "cockroachdb/cockroach",
+      "domain_hint": "consensus",
+      "commit": "d30c905fff79ef825adc96bcc647f1872a90f2ff",
+      "exclude": [
+        "pkg/cmd/**",
+        "pkg/ui/**",
+        "pkg/acceptance/**",
+        "pkg/roachprod/**",
+        "pkg/gen/**",
+        "pkg/**/testserver*.go",
+        "pkg/**/*_generated.go",
+        "pkg/**/*.eg.go",
+        "c-deps/**",
+        "build/**",
+        "pkg/workload/**"
+      ],
+      "note": "Developer tooling, UI, generated code and workload generators are excluded."
+    },
+    {
+      "repo": "colinhacks/zod",
+      "domain_hint": "storage",
+      "commit": "c2f7775808bd38e051850ec347005529f786f5d5"
+    },
+    {
+      "repo": "dafny-lang/dafny",
+      "domain_hint": "formal",
+      "commit": "79e2ec8658bd340c742f434d93af1a19de58317b",
+      "exclude": [
+        "Source/IntegrationTests/**",
+        "Source/*Test*/**",
+        "Source/Jennisys/**",
+        "Test/**",
+        "docs/**",
+        "Source/DafnyRuntime/**"
+      ],
+      "note": "Only the standard libraries and compiler-core specifications are mined; the integration-test corpus exercises the verifier, including expected failures."
+    },
+    {
+      "repo": "dubzzz/fast-check",
+      "domain_hint": "formal",
+      "commit": "88b9ca81e9155fc33b6cfa29a95b9c6781d61894",
+      "exclude": [
+        "packages/*/test/**",
+        "packages/*/*/test/**",
+        "playground/**",
+        "website/**",
+        "packages/codemod/**"
+      ],
+      "note": "The framework's own test-suite is excluded; the examples directory (properties of small algorithms) is kept."
+    },
+    {
+      "repo": "duckdb/duckdb",
+      "domain_hint": "storage",
+      "commit": "48355c3cee9af19d0236248b875103890c851d2d",
+      "exclude": [
+        "extension/**/third_party/**",
+        "tools/**",
+        "data/**",
+        "examples/**"
+      ],
+      "note": "Vendored and tooling trees are excluded."
+    },
+    {
+      "repo": "etcd-io/etcd",
+      "domain_hint": "consensus",
+      "commit": "341f70b7fa936da51b911bc6b369a66ce334ca84",
+      "exclude": [
+        "tests/**",
+        "tools/**",
+        "contrib/**",
+        "**/*.pb.go"
+      ]
+    },
+    {
+      "repo": "etcd-io/raft",
+      "domain_hint": "consensus",
+      "commit": "ae830f4a15a0bdb5f59bb7988e50663e92cc028f"
+    },
+    {
+      "repo": "foundry-rs/forge-std",
+      "domain_hint": "formal",
+      "commit": "15b2df92a05d4d2f76a06653872fefb287e0e01c",
+      "skip": "Testing library: its assertions are test-helper internals."
+    },
+    {
+      "repo": "FuelLabs/sway",
+      "domain_hint": "compiler",
+      "commit": "2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c"
+    },
+    {
+      "repo": "hashicorp/nomad",
+      "domain_hint": "allocation",
+      "commit": "e69216abad0959d6f4dc030e3c0aa06074cd258d",
+      "exclude": [
+        "ui/**",
+        "e2e/**",
+        "website/**",
+        "demo/**",
+        "testutil/**"
+      ]
+    },
+    {
+      "repo": "hashicorp/raft",
+      "domain_hint": "consensus",
+      "commit": "dd4346dbb127604c840301273c1441db09728bad"
+    },
+    {
+      "repo": "HypothesisWorks/hypothesis",
+      "domain_hint": "formal",
+      "commit": "b1841830afc2504199a6f7d2519f6b9db03742d7",
+      "exclude": [
+        "hypothesis/tests/**",
+        "whole_repo_tests/**",
+        "**/tests/**",
+        "tooling/**",
+        "website/**"
+      ],
+      "note": "The framework's own test-suite tests the framework, not an application."
+    },
+    {
+      "repo": "juspay/hyperswitch",
+      "domain_hint": "ledger",
+      "commit": "1e782ff630dbb501a09233fc0d1b6c6a42a04ed0",
+      "exclude": [
+        "loadtest/**",
+        "cypress-tests/**",
+        "cypress-tests-v2/**",
+        "postman/**",
+        "scripts/**"
+      ],
+      "note": "Load-test and end-to-end tooling is excluded."
+    },
+    {
+      "repo": "keycloak/keycloak",
+      "domain_hint": "auth",
+      "commit": "160d19bf9583d5b7268d01cad586754ebcae4469",
+      "exclude": [
+        "testsuite/**",
+        "test-framework/**",
+        "**/testsuite/**",
+        "docs/**",
+        "js/**",
+        "themes/**"
+      ],
+      "note": "Test-suites, docs and front-end bundles are excluded."
+    },
+    {
+      "repo": "leanprover-community/batteries",
+      "domain_hint": "formal",
+      "commit": "d22237e1e776641ae1421d415cc52121ccfe69d1",
+      "skip": "Pure library lemmas: not application invariants."
+    },
+    {
+      "repo": "leanprover-community/mathlib4",
+      "domain_hint": "formal",
+      "commit": "4f828cb8651766eb161501a0d13f82583e344d3e",
+      "skip": "Pure mathematics library: theorem statements are not application invariants."
+    },
+    {
+      "repo": "ledger/ledger",
+      "domain_hint": "ledger",
+      "commit": "81c26c7b97cb511a5d274dd4017a289ef820877b"
+    },
+    {
+      "repo": "loft-sh/vcluster",
+      "domain_hint": "auth",
+      "commit": "79007955503f3ab967186eb3905665627ca4f291"
+    },
+    {
+      "repo": "medusajs/medusa",
+      "domain_hint": "allocation",
+      "commit": "d33ce49461c1a90c2d5a8eb18fa330d1a43cd579",
+      "exclude": [
+        "www/**",
+        "integration-tests/**"
+      ],
+      "note": "Documentation site and integration tests are excluded."
+    },
+    {
+      "repo": "microsoft/CCF",
+      "domain_hint": "consensus",
+      "commit": "471067df97ef722bff00eceb8363ff3992d545ac",
+      "exclude": [
+        "3rdparty/**",
+        "python/src/ccf/_versionifier.py"
+      ],
+      "note": "Vendored third-party code is excluded."
+    },
+    {
+      "repo": "open-policy-agent/opa",
+      "domain_hint": "auth",
+      "commit": "04e5c9859b984fcbe277d2b6b2f56ebc6b66c5c5",
+      "exclude": [
+        "wasm/src/lib/**",
+        "internal/gojsonschema/**",
+        "internal/jwx/**",
+        "internal/gqlparser/**"
+      ],
+      "note": "Vendored forks are excluded."
+    },
+    {
+      "repo": "OpenZeppelin/openzeppelin-contracts",
+      "domain_hint": "ledger",
+      "commit": "c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf"
+    },
+    {
+      "repo": "ory/hydra",
+      "domain_hint": "auth",
+      "commit": "4174065ffb052799890f7480f5360a877a67ffc1",
+      "exclude": [
+        "internal/testhelpers/**",
+        "cypress/**",
+        "**/*_generated.go"
+      ]
+    },
+    {
+      "repo": "ory/keto",
+      "domain_hint": "auth",
+      "commit": "f50b4892b31d01d736720c7ec358db9a1bd3e724"
+    },
+    {
+      "repo": "paradigmxyz/reth",
+      "domain_hint": "storage",
+      "commit": "be1e82868e541e41e1ad7f296ad244559c7744dc",
+      "exclude": [
+        "testing/**",
+        "**/benches/**",
+        "examples/**"
+      ],
+      "note": "Test utilities are excluded."
+    },
+    {
+      "repo": "postgres/postgres",
+      "domain_hint": "storage",
+      "commit": "ede11da551b673c90332e2352acce5aa0efd7f4d",
+      "exclude": [
+        "src/test/**",
+        "src/tools/**",
+        "src/interfaces/ecpg/test/**",
+        "contrib/*/sql/**",
+        "contrib/*/expected/**",
+        "src/pl/*/sql/**",
+        "src/tutorial/**"
+      ],
+      "note": "Regression tests and tools are excluded."
+    },
+    {
+      "repo": "PrefectHQ/prefect",
+      "domain_hint": "workflow",
+      "commit": "b12f0a0e080af7f869d07e6e3605dff426785ca3",
+      "exclude": [
+        "ui/**",
+        "ui-v2/**",
+        "assets/**",
+        "benches/**"
+      ],
+      "note": "UI and assets are excluded."
+    },
+    {
+      "repo": "prisma/orm",
+      "domain_hint": "storage",
+      "commit": "2418f76c2d40d76b4e87ce90141d18234f683a54",
+      "exclude": [
+        "**/__tests__/**",
+        "sandbox/**",
+        "docs/**"
+      ]
+    },
+    {
+      "repo": "project-oak/rust-verification-tools",
+      "domain_hint": "formal",
+      "commit": "b179e90daa9ec77c2a81b903ff832aaca4f87b5b",
+      "skip": "Verification-tool demos and compatibility tests, not an application."
+    },
+    {
+      "repo": "proptest-rs/proptest",
+      "domain_hint": "formal",
+      "commit": "70cf37d46b7d83393b6ed94c611f8c52209f585d",
+      "exclude": [
+        "proptest-derive/tests/**",
+        "**/tests/**",
+        "proptest/test-persistence-location/**"
+      ],
+      "note": "The framework's own test-suite is excluded."
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "domain_hint": "storage",
+      "commit": "fe726a9923f361e52b389a91a506868b0bb21d33"
+    },
+    {
+      "repo": "pytransitions/transitions",
+      "domain_hint": "workflow",
+      "commit": "bd42b38f3627e6bca7274fb4d9af2e105f75da7c"
+    },
+    {
+      "repo": "serde-rs/serde",
+      "domain_hint": "storage",
+      "commit": "5be4690236e16d8a16d80f76703e59091ac3be2e"
+    },
+    {
+      "repo": "solana-labs/solana-program-library",
+      "domain_hint": "ledger",
+      "commit": "264ca72de06b0c2b45c0b15d298000fe3f82db2e"
+    },
+    {
+      "repo": "statelyai/agent",
+      "domain_hint": "workflow",
+      "commit": "75ba3d638d1e332eb232d47167f072bec80bd372"
+    },
+    {
+      "repo": "statelyai/xstate",
+      "domain_hint": "workflow",
+      "commit": "7a3d82beb766fdc34c183b93e60bc0e867794183"
+    },
+    {
+      "repo": "statelyai/xstate-viz",
+      "domain_hint": "workflow",
+      "commit": "d3779b5e15b4d3496f94133c53db2076ca2acdd9"
+    },
+    {
+      "repo": "stripe/stripe-mock",
+      "domain_hint": "ledger",
+      "commit": "89668aa98043826ffd61869a27e69bbfd42b890a"
+    },
+    {
+      "repo": "supabase/postgres",
+      "domain_hint": "storage",
+      "commit": "de0f94339d4e9d0622932c3a057233c687303f5e"
+    },
+    {
+      "repo": "supertokens/supertokens-core",
+      "domain_hint": "auth",
+      "commit": "b179aedddfeaa9577fd0a464998ea672f443fdb8",
+      "exclude": [
+        "stress-tests/**",
+        "ee/**"
+      ],
+      "note": "Stress tests and the separately licensed ee/ tree are excluded."
+    },
+    {
+      "repo": "temporalio/samples-python",
+      "domain_hint": "workflow",
+      "commit": "46189a3058ae055efede03e86643068319827428"
+    },
+    {
+      "repo": "temporalio/temporal",
+      "domain_hint": "workflow",
+      "commit": "69ccc86b8369e16022b9494a494830f52f00084e",
+      "exclude": [
+        "common/testx/**",
+        "**/testing/**",
+        "tests/**",
+        "tools/**",
+        "**/*.pb.go",
+        "**/*_mock.go",
+        "cmd/tools/**"
+      ],
+      "note": "Test helpers, tools and generated code are excluded."
+    },
+    {
+      "repo": "tigerbeetle/tigerbeetle",
+      "domain_hint": "ledger",
+      "commit": "95e8ea13890517c59d61bac3d621cc304bc8582d",
+      "exclude": [
+        "src/vopr.zig",
+        "src/vopr/**",
+        "**/*fuzz*.zig",
+        "**/workload.zig",
+        "src/docs_website/**",
+        "src/simulator*"
+      ],
+      "note": "Simulator, fuzzers and workload generators are test harnesses, not the database core."
+    },
+    {
+      "repo": "tikv/raft-rs",
+      "domain_hint": "consensus",
+      "commit": "975ce718a4116b43a9491d90292bb4183f1c65d4"
+    },
+    {
+      "repo": "tlaplus/Examples",
+      "domain_hint": "consensus",
+      "commit": "984af672f76467c5d43b699b3f0e3290c300e7a0"
+    },
+    {
+      "repo": "transmissions11/solmate",
+      "domain_hint": "ledger",
+      "commit": "89365b880c4f3c786bdd453d4b8e8fe410344a69"
+    },
+    {
+      "repo": "tx7do/go-wind-admin",
+      "domain_hint": "auth",
+      "commit": "6a3a5ab9c05a4f8346fc8d6a487af7be2ce2bab3",
+      "exclude": [
+        "**/ent/**",
+        "**/gen/**",
+        "frontend/**",
+        "backend/api/gen/**"
+      ],
+      "note": "Generated ORM/API code and the front-end are excluded."
+    },
+    {
+      "repo": "Uniswap/v4-core",
+      "domain_hint": "ledger",
+      "commit": "bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6"
+    },
+    {
+      "repo": "Vectorized/solady",
+      "domain_hint": "ledger",
+      "commit": "ca783f241435e5c4662b0175a1fae58f8cf7e3c5"
+    },
+    {
+      "repo": "verus-lang/verus",
+      "domain_hint": "formal",
+      "commit": "c012fb0332b646820b2909026e17aca06dbf8a11",
+      "exclude": [
+        "source/rust_verify_test/**",
+        "source/rustc_const_eval/**",
+        "source/rust_verify/**",
+        "source/vir/**",
+        "source/air/**",
+        "source/builtin*/**",
+        "source/lifetime_generate/**",
+        "source/line_count/**",
+        "source/vstd_build/**",
+        "source/tools/**",
+        "dependencies/**"
+      ],
+      "note": "Only the verified standard library (vstd) and the worked examples are mined; the verifier's own test-suite contains deliberately failing specifications."
+    }
+  ]
+}

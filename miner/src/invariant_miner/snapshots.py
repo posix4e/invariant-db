@@ -94,7 +94,9 @@ def export_snapshots(
 
     for table in CANONICAL_TABLES:
         cols = [
-            col for col in _table_columns(conn, table) if col not in GIT_EXCLUDED_COLUMNS.get(table, ())
+            col
+            for col in _table_columns(conn, table)
+            if col not in GIT_EXCLUDED_COLUMNS.get(table, ())
         ]
         order_by = ", ".join(TABLE_PRIMARY_KEYS[table])
         col_list = ", ".join(cols)
@@ -103,13 +105,17 @@ def export_snapshots(
         with out_path.open("w", encoding="utf-8") as fh:
             for row in rows:
                 record = dict(zip(cols, row, strict=True))
-                fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True, default=_json_default))
+                fh.write(
+                    json.dumps(record, ensure_ascii=False, sort_keys=True, default=_json_default)
+                )
                 fh.write("\n")
         outputs[table] = out_path
 
     for table in MINED_TABLES:
         cols = [
-            col for col in _table_columns(conn, table) if col not in GIT_EXCLUDED_COLUMNS.get(table, ())
+            col
+            for col in _table_columns(conn, table)
+            if col not in GIT_EXCLUDED_COLUMNS.get(table, ())
         ]
         order_by = ", ".join(TABLE_PRIMARY_KEYS[table])
         col_list = ", ".join(cols)
@@ -160,7 +166,9 @@ def _load_parquet(conn: duckdb.DuckDBPyConnection, table: str, path: Path) -> in
     cols_row = conn.execute(f"DESCRIBE SELECT * FROM read_parquet('{escaped}')").fetchall()
     cols = [r[0] for r in cols_row]
     col_list = ", ".join(cols)
-    conn.execute(f"INSERT INTO {table} ({col_list}) SELECT {col_list} FROM read_parquet('{escaped}')")
+    conn.execute(
+        f"INSERT INTO {table} ({col_list}) SELECT {col_list} FROM read_parquet('{escaped}')"
+    )
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
     return int(count[0]) if count else 0
 

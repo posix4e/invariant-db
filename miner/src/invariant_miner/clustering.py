@@ -32,8 +32,14 @@ class ClusterSynthesizer(Protocol):
 _STRUCTURAL_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Conserved", ("total", "sum", "supply", "conservation", "balance_before", "net")),
     ("NonNegative", ("balance", "withdraw", "debit", "available", ">= 0", "> 0", "nonneg")),
-    ("Bounded", ("capacity", "limit", "max", "min", "quota", "threshold", "rate", "slippage", "<=", "<")),
-    ("Monotonic", ("epoch", "term", "nonce", "seq", "version", "offset", "height", "timestamp", "monotonic")),
+    (
+        "Bounded",
+        ("capacity", "limit", "max", "min", "quota", "threshold", "rate", "slippage", "<=", "<"),
+    ),
+    (
+        "Monotonic",
+        ("epoch", "term", "nonce", "seq", "version", "offset", "height", "timestamp", "monotonic"),
+    ),
     ("Exclusive", ("owner", "holder", "lease", "lock", "leader", "exclusive")),
     ("Idempotent", ("idempoten", "retry", "dedup", "processed", "seen")),
     ("Referential", ("foreign", "references", "exists", "valid", "parent", "index")),
@@ -42,16 +48,15 @@ _STRUCTURAL_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Frame", ("tenant", "isolated", "untouched", "frame", "partition")),
 )
 
-_DISCOVERED_DOMAIN_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("replay_security", ("nonce", "replay", "signature", "signer", "deadline", "expiry")),
-    ("rate_limiting", ("rate", "bucket", "throttle", "burst", "window", "cooldown")),
-    ("pricing_slippage", ("price", "slippage", "ratio", "fee", "oracle", "min_out")),
-    ("feature_safety", ("flag", "feature", "toggle", "config", "rollout")),
-)
-
 
 class DeterministicClusterSynthesizer:
-    """Rule + Autogram heuristic synthesizer (zero API keys required)."""
+    """Rule-based placeholder labeller used until a cluster has been reviewed.
+
+    It only looks at whole name tokens and at operators, never at substrings of identifiers
+    (so `borrow_rate` does not make a cluster "rate limiting"). Its labels are prefixed
+    `Unreviewed:`; curated labels, noise tags and canonical links come from the reviewed label
+    file applied by `cluster_review.apply_cluster_labels`.
+    """
 
     def synthesize(
         self,
@@ -61,35 +66,33 @@ class DeterministicClusterSynthesizer:
         sample_exprs: list[str],
         source_kinds: list[str],
     ) -> dict[str, Any]:
-        """Synthesize cluster metadata from variable frequency, operators, and source kinds."""
+        """Synthesize placeholder metadata from name-token frequency and operators."""
         var_counts = Counter(member_vars)
         top_vars = [v for v, _ in var_counts.most_common(4)]
-        joined = " ".join(sample_exprs + top_vars).lower()
+        var_set = set(member_vars)
+        joined = " ".join(sample_exprs).lower()
 
         structural_hint = "Bounded"
         for pattern, cues in _STRUCTURAL_RULES:
-            if any(cue in joined for cue in cues):
+            word_cues = {c for c in cues if c.isidentifier()}
+            symbol_cues = [c for c in cues if not c.isidentifier()]
+            if var_set.intersection(word_cues) or any(c in joined for c in symbol_cues):
                 structural_hint = pattern
                 break
 
         domains: list[str] = []
-        var_set = set(member_vars)
         for dom, kws in DOMAIN_SIGNAL_KEYWORDS.items():
             if var_set.intersection(kws):
-                domains.append(dom)
-        for dom, kws in _DISCOVERED_DOMAIN_RULES:
-            if var_set.intersection(kws) or any(k in joined for k in kws):
                 domains.append(dom)
         if not domains:
             domains = ["general"]
 
         kind_summary = ", ".join(k for k, _ in Counter(source_kinds).most_common(2))
         var_desc = ", ".join(top_vars[:3]) if top_vars else "state fields"
-        label = f"{structural_hint} guard on {var_desc}"
+        label = f"Unreviewed: {structural_hint} guard on {var_desc}"
         summary = (
-            f"Empirical cluster ({kind_summary}) enforcing {structural_hint} constraints "
-            f"involving {var_desc}. Representative expressions: "
-            f"{'; '.join(sample_exprs[:2])[:220]}"
+            f"Unreviewed cluster ({kind_summary}) whose most frequent names are {var_desc}. "
+            f"Representative expressions: {'; '.join(sample_exprs[:2])[:220]}"
         )
         return {
             "label": label[:120],
@@ -237,7 +240,11 @@ def cluster_predicates(
         sample_exprs = [exprs[i] for i in indices[:6]]
         member_kinds = [source_kinds[i] for i in indices]
 
-        cid_hash = hashlib.sha256(f"hdbscan:{lbl}:{'|'.join(pred_ids[i] for i in indices[:5])}".encode()).hexdigest()[:12]
+        # The id is derived from the full member set, so it is independent of HDBSCAN's label
+        # numbering and changes whenever membership changes: a reviewed label can never be
+        # applied silently to a different set of predicates.
+        member_key = "|".join(sorted(pred_ids[i] for i in indices))
+        cid_hash = hashlib.sha256(f"members:{member_key}".encode()).hexdigest()[:12]
         cluster_id = f"cluster:{cid_hash}"
         meta = synth.synthesize(
             cluster_id=cluster_id,
