@@ -1,0 +1,16 @@
+name = "invariant-db"
+version = "0.1.0"
+keywords = ["math", "verification", "invariants"]
+defaultTargets = ["InvariantDB"]
+
+[leanOptions]
+pp.unicode.fun = true
+relaxedAutoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "InvariantDB"

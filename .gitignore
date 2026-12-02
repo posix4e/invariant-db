@@ -1,0 +1,30 @@
+# Lean 4 / Lake
+lean/.lake/
+lean/lake-packages/
+*.olean
+*.ilean
+*.olean.server
+*.olean.private
+*.c
+*.o
+
+# DuckDB binary database artifacts (version schema + JSONL/Parquet snapshots instead)
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# OS / Editor
+.DS_Store
+.env
