@@ -1,11 +1,16 @@
-"""Hybrid local-first retrieval and DuckDB VSS helpers for invariant-db."""
+"""Hybrid local-first retrieval and DuckDB VSS helpers for invariant-db.
+
+The ranker is lexical: identifier tokens, a small concept lexicon and BM25 implemented in
+pure Python (the DuckDB FTS extension is not used). Cosine similarity is applied only when
+a caller passes `query_embedding`; nothing in this package embeds queries.
+"""
 
 from __future__ import annotations
 
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import duckdb
@@ -237,38 +242,517 @@ def _tokenize_doc(text: str) -> list[str]:
     return out
 
 
-def _bm25_scores(query_tokens: list[str], docs: list[list[str]]) -> list[float]:
-    if not docs or not query_tokens:
-        return [0.0] * len(docs)
-    n_docs = len(docs)
-    avgdl = sum(len(d) for d in docs) / max(n_docs, 1)
-    k1 = 1.5
-    b = 0.75
+# ---------------------------------------------------------------------------
+# Ranking-time text analysis.
+#
+# Everything below is used only by the retrieval ranker. `tokenize_identifier`,
+# `extract_code_signals` and `DOMAIN_SIGNAL_KEYWORDS` above are shared with the miner
+# (extractors, normalizer, clustering) and are deliberately left untouched.
+# ---------------------------------------------------------------------------
 
-    df: Counter[str] = Counter()
-    for doc in docs:
-        for tok in set(doc):
-            df[tok] += 1
+# Function words and ultra-generic code verbs that say nothing about which invariant
+# applies. Dropped on both the query and the card side, after phrase detection.
+_RANK_STOPWORDS = frozenset(
+    {
+        "of", "in", "on", "or", "to", "at", "by", "as", "is", "be", "an", "it", "its",
+        "all", "any", "each", "no", "must", "may", "can", "should", "will", "do", "does",
+        "than", "then", "so", "but", "also", "their", "they", "we", "you", "your", "our",
+        "there", "here", "when", "while", "where", "which", "who", "what", "how", "per",
+        "via", "vs", "etc", "up", "out", "off", "new", "get", "set", "use", "using", "used",
+        "make", "run", "check", "checks", "ok", "err", "error", "todo", "pass", "end",
+        "one", "two", "more", "most", "least", "only", "other", "same", "been", "being",
+        "would", "could", "just", "very", "such", "these", "those", "about", "over",
+        "never", "always", "before", "after", "upon", "without", "until", "once", "every",
+        "another", "back", "still", "both", "either", "neither", "above", "below", "under",
+    }
+)  # fmt: skip
 
-    scores: list[float] = []
-    q_unique = list(dict.fromkeys(query_tokens))
-    for doc in docs:
-        tf = Counter(doc)
-        dl = len(doc)
-        score = 0.0
-        for q in q_unique:
-            if q not in tf:
+# Concept lexicon: groups of ordinary engineering words that name the same idea.
+#
+# A card that says "balance" and a query that says "funds" share no token; both map to the
+# concept `~balance`, which the ranker treats as one more (down-weighted) term. The groups
+# are a general thesaurus for the domains the catalog covers (ledgers, auth, workflows,
+# allocation, consensus, storage, rate limiting, replay protection, pricing), written from
+# the card vocabulary and ordinary domain usage. The `auditor` paraphrase fixtures were in
+# view when it was written and the `independent` ones were not: benchmarks/RESULTS.md
+# reports both, which shows how much of the gain survives on queries its author never saw.
+#
+# Members are single words or short phrases; they are matched after identifier splitting
+# and light stemming, so `earmarked`, `Earmark` and `earmark_funds` all hit `earmark`.
+# Very generic programming words (get, set, value, data, range, key, ...) are left out on
+# purpose: every member is a potential false positive on unrelated code.
+CONCEPT_LEXICON: dict[str, tuple[str, ...]] = {
+    # --- ledgers and accounting ---
+    "balance": (
+        "balance", "bal", "funds", "wallet", "purse", "cash", "money", "coins", "holdings",
+    ),
+    "account": ("account", "acct"),
+    "amount": ("amount", "amt", "cents", "pennies", "wei", "gwei", "sats", "satoshi"),
+    "quantity": ("quantity", "qty", "units"),
+    "total": ("sum", "total", "aggregate", "tally", "add up", "adds up"),
+    "transfer": (
+        "transfer", "posting", "remit", "remittance", "wire", "pay", "payment", "send", "move",
+        "double entry",
+    ),
+    "debit": (
+        "debit", "withdraw", "withdrawal", "spend", "deduct", "deduction", "charge", "payout",
+        "cashout", "cash out",
+    ),
+    "overdraft": (
+        "overdraft", "overdrawn", "overdraw", "insufficient", "negative", "nonnegative",
+        "underflow", "shortfall", "deficit", "below zero", "less than zero", "non negative",
+    ),
+    "conserve": (
+        "conserved", "conserve", "conservation", "preserve", "preserved", "zero sum", "net zero",
+        "created or lost", "created or destroyed", "neither created", "nothing is created",
+        "nothing created",
+    ),
+    "supply": (
+        "supply", "issuance", "issued", "circulating", "circulation", "outstanding",
+        "total supply",
+    ),
+    "mint": ("mint", "burn", "redeem", "redemption", "emission"),
+    "fee": (
+        "fee", "commission", "rake", "royalty", "surcharge", "levy", "tax", "toll", "markup",
+        "service charge",
+    ),
+    "pool": ("pool", "treasury", "vault", "collector", "coffer", "kitty"),
+    "hold": (
+        "hold", "escrow", "pending", "lien", "freeze", "frozen", "preauth", "on hold",
+        "authorization hold",
+    ),
+    "reserve": (
+        "reserve", "reserved", "earmark", "allocate", "allocated", "allocation", "committed",
+        "encumber", "set aside", "promised",
+    ),
+    "posted": ("posted", "settled", "cleared", "confirmed"),
+    # --- auth ---
+    "privilege": (
+        "privilege", "permission", "perm", "role", "clearance", "entitlement", "authority",
+        "rights", "access level", "permission level", "security level",
+    ),
+    "escalate": (
+        "escalation", "escalate", "elevate", "elevation", "promote", "promotion", "sudo",
+        "superuser", "impersonate", "impersonation",
+    ),
+    "grant": ("grant", "assign", "delegate", "delegation", "bestow", "confer", "appoint"),
+    "admin": ("admin", "administrator", "administrative", "superuser", "root", "moderator"),
+    "ceiling": (
+        "ceiling", "cap", "maximum", "max", "upper", "bound", "bounded", "limit", "exceed",
+        "clamp", "at most", "no more than",
+    ),
+    "tenant": (
+        "tenant", "org", "organization", "organisation", "company", "customer", "workspace",
+        "team", "namespace", "merchant", "realm",
+    ),
+    "isolation": (
+        "isolation", "isolate", "isolated", "segregate", "segregation", "separate",
+        "separation", "sandbox", "scoped", "silo", "leak", "leakage", "partition",
+        "cross tenant",
+    ),
+    "revoke": (
+        "revoke", "revoked", "revocation", "ban", "banned", "blocklist", "denylist", "blacklist",
+        "invalidate", "rescind", "disable", "deactivate", "suspend", "expire", "logout",
+        "sign out",
+    ),
+    "credential": (
+        "token", "session", "capability", "credential", "apikey", "api key", "cookie", "jwt",
+        "bearer", "certificate", "cert", "passkey", "access token",
+    ),
+    "active": ("active", "live", "enabled", "still valid"),
+    # --- workflows ---
+    "status": ("status", "stage", "phase", "step", "lifecycle", "fsm"),
+    "transition": ("transition", "advance", "progress", "proceed"),
+    "terminal": (
+        "terminal", "final", "finished", "done", "closed", "completed", "archived", "absorbing",
+        "finalized", "resolved", "cancelled", "canceled", "cancel", "rejected",
+        "refunded", "delivered", "shipped", "reopen", "resurrect", "revive",
+    ),
+    "monotonic": (
+        "monotonic", "monotone", "monotonically", "monotonicity", "increasing", "nondecreasing",
+        "ascending", "backward", "backwards", "regress", "regression", "rewind", "downgrade",
+        "go back", "goes back", "going back", "never decrease", "never decreases",
+        "non decreasing", "strictly increasing", "only grow", "only grows",
+    ),
+    "legal": ("legal", "illegal", "allowed", "permitted", "disallowed", "forbidden"),
+    # --- idempotency ---
+    "idempotent": (
+        "idempotent", "idempotency", "idempotence", "dedup", "dedupe", "deduplicate",
+        "deduplication", "duplicate", "twice", "repeat", "repeating", "redeliver", "redelivery",
+        "resend", "reprocess", "noop", "no op", "exactly once", "at least once",
+        "already processed", "already applied", "already seen", "already handled", "seen before",
+    ),
+    "retry": ("retry", "reattempt", "resubmit", "redeliver", "redelivery", "backoff"),
+    "webhook": ("webhook", "callback", "consumer", "queue"),
+    "request_id": (
+        "request id", "tx id", "event id", "message id", "operation id", "correlation id",
+        "transaction id", "uuid", "guid", "dedup key", "idempotency key",
+    ),
+    # --- allocation, inventory, booking ---
+    "capacity": (
+        "capacity", "quota", "occupancy", "headroom", "overbook", "overbooking", "oversell",
+        "oversold", "oversubscribe", "oversubscribed", "vacancy", "seat", "sold out",
+        "max size",
+    ),
+    "booking": (
+        "booking", "book", "reservation", "appointment", "meeting", "schedule", "rental",
+        "timeslot", "slot", "calendar",
+    ),
+    "interval": (
+        "interval", "period", "timespan", "daterange", "tsrange", "time range", "date range",
+        "time window",
+    ),
+    "overlap": (
+        "overlap", "intersect", "intersection", "collide", "collision", "conflict",
+        "conflicting", "clash", "disjoint", "double booked", "double booking", "double book",
+    ),
+    "inventory": (
+        "inventory", "stock", "warehouse", "sku", "goods", "merchandise", "stockroom", "onhand",
+        "on hand", "in stock",
+    ),
+    "available": (
+        "available", "remaining", "unallocated", "unreserved", "spare", "onhand", "on hand",
+    ),
+    "consumed": (
+        "consume", "consumed", "consumption", "sold", "shipped", "fulfilled", "dispatched",
+        "depleted", "spent", "used up",
+    ),
+    "release": (
+        "release", "unreserve", "restock", "restocking", "replenish", "give back", "put back",
+    ),
+    # --- consensus and replication ---
+    "quorum": (
+        "quorum", "majority", "supermajority", "more than half", "over half", "two thirds",
+    ),
+    "vote": (
+        "vote", "ballot", "ack", "acknowledge", "acknowledgement", "acknowledgment", "approve",
+        "approval", "endorse", "endorsement", "acceptor",
+    ),
+    "epoch": ("epoch", "term", "generation", "era", "incarnation", "view number", "ballot number"),
+    "leader": ("leader", "master", "coordinator", "proposer", "candidate"),
+    "replica": (
+        "replica", "node", "peer", "follower", "participant", "validator", "acceptor", "cluster",
+    ),
+    "decide": (
+        "decide", "decided", "decision", "commit", "chosen", "agree", "agreement", "consensus",
+    ),
+    "message": ("message", "msg", "packet", "datagram", "envelope", "rpc"),
+    "sent": (
+        "sent", "send", "transmit", "transmitted", "emit", "outbox", "outgoing", "publish",
+        "broadcast",
+    ),
+    "received": (
+        "received", "receive", "recv", "deliver", "delivered", "delivery", "inbox", "incoming",
+        "arrive", "arrival",
+    ),
+    # --- exclusive ownership ---
+    "owner": (
+        "owner", "ownership", "holder", "own", "owns", "occupant", "occupied", "occupy",
+        "assignee", "claimant", "claim", "claimed", "acquire", "checkout", "checked out",
+    ),
+    "lock": ("lock", "lease", "mutex", "latch", "semaphore", "critical section"),
+    "exclusive": (
+        "exclusive", "exclusively", "unique", "uniqueness", "sole", "singleton", "at most one",
+        "only one", "one at a time", "no two", "mutual exclusion", "mutually exclusive",
+    ),
+    # --- frame conditions ---
+    "untouched": (
+        "untouched", "touched", "unchanged", "unaffected", "unmodified", "intact", "footprint",
+        "frame", "mutate", "mutation", "modify", "no other",
+        "all other", "every other", "may change", "side effect", "side effects", "write set",
+    ),
+    # --- rate limiting ---
+    "ratelimit": (
+        "throttle", "throttler", "throttling", "limiter", "ratelimit", "rate limit",
+        "rate limiter", "burst", "cooldown", "backpressure", "too many requests", "rps", "qps",
+        "per second", "per minute",
+    ),
+    "bucket": ("bucket", "permit", "budget", "token bucket", "leaky bucket"),
+    "refill": ("refill", "replenish", "topup", "top up", "recharge", "regenerate", "regen"),
+    # --- replay protection ---
+    "nonce": ("nonce", "counter", "sequence", "seq", "seqno", "serial", "sequence number"),
+    "replay": (
+        "replay", "replayed", "reuse", "reused", "resubmit", "resubmission", "stale",
+        "duplicate", "already used", "double spend", "double submit",
+    ),
+    "signature": ("signature", "sig", "signed", "signer", "hmac", "ecrecover", "ecdsa"),
+    "sender": ("sender", "originator", "caller", "submitter", "issuer"),
+    "deadline": (
+        "deadline", "expiry", "expiration", "expire", "ttl", "valid until",
+    ),
+    # --- pricing and rollouts ---
+    "slippage": (
+        "slippage", "tolerance", "min out", "min output", "minimum out", "minimum output",
+        "min received", "minimum received", "min amount out", "price impact",
+        "worst price", "price limit",
+    ),
+    "swap": ("swap", "trade", "sell", "buy", "exchange"),
+    "price": ("price", "pricing", "oracle", "price feed", "exchange rate"),
+    "rollout": (
+        "rollout", "roll out", "canary", "ramp", "gradual", "staged", "cohort", "exposure",
+        "percentage", "percent", "pct", "traffic split", "traffic share",
+    ),
+    "feature_flag": (
+        "flag", "toggle", "experiment", "killswitch", "kill switch", "feature gate",
+        "feature flag",
+    ),
+    # --- storage, codecs, logs, indexes ---
+    "encode": (
+        "encode", "encoder", "encoding", "serialize", "serializer", "serialization", "marshal",
+        "stringify", "dump", "pack", "to json", "to bytes", "to wire",
+    ),
+    "decode": (
+        "decode", "decoder", "decoding", "deserialize", "deserializer", "deserialization",
+        "unmarshal", "parse", "unpack",
+    ),
+    "roundtrip": (
+        "roundtrip", "round trip", "lossless", "losslessly", "identity", "inverse", "bijective",
+        "bijection", "reversible", "invertible",
+    ),
+    "log": (
+        "wal", "journal", "changelog", "history", "event log", "write ahead", "audit trail",
+        "append only", "commit log", "event store", "immutable", "truncate", "shrink",
+    ),
+    "index": (
+        "index", "lookup", "lookup table", "reverse map", "reverse index", "inverted index",
+    ),
+    "referential": (
+        "referential", "reference", "foreign", "fk", "foreign key", "dangling", "orphan",
+        "orphaned", "pointer", "pointing", "points to", "cascade", "integrity", "in sync",
+        "out of sync", "consistent", "consistency",
+    ),
+    "cache": (
+        "cache", "memo", "memoize", "dirty", "flush", "evict", "eviction", "write through",
+        "write back", "backing", "materialized", "denormalized", "mirror",
+    ),
+    "delete": ("delete", "remove", "purge", "erase", "unlink"),
+}  # fmt: skip
+
+# Identifier words that turn up in almost any source file. A card that happens to contain
+# one ("message", "status", "limit", "index", ...) should not look relevant to every
+# snippet that does too, and with only a few dozen cards IDF cannot tell: a word used by
+# one card looks rare. These words still count, at `GENERIC_WEIGHT`, on the query side.
+GENERIC_CODE_WORDS = frozenset(
+    {
+        "add", "api", "app", "append", "apply", "arg", "args", "array", "async", "attr", "await",
+        "base", "begin", "body", "buf", "buffer", "build", "button", "byte", "bytes", "call",
+        "callback", "case", "catch", "cb", "cfg", "char", "child", "clear", "click", "client",
+        "clone", "close", "cmd", "code", "col", "color", "column", "compare", "config", "content",
+        "context", "copy", "count", "create", "ctx", "cur", "current", "data", "date", "day",
+        "debug", "default", "del", "delete", "desc", "dest", "dict", "dir", "div", "doc", "done",
+        "dst", "elem", "element", "empty", "entry", "env", "equal", "event", "exception", "exec",
+        "exit", "expr", "field", "file", "filter", "find", "first", "flag", "fmt", "form",
+        "format", "group", "handle", "handler", "hash", "head", "header", "height", "helper",
+        "hide", "http", "id", "idx", "image", "impl", "index", "info", "init", "input", "insert",
+        "instance", "interval", "item", "iter", "job", "json", "key", "kind", "label", "last",
+        "left", "len", "length", "level", "limit", "line", "link", "list", "load", "local", "log",
+        "logger", "logging", "long", "loop", "main", "map", "match", "max", "mean", "message",
+        "meta", "method", "min", "mode", "model", "msg", "name", "next", "node", "now", "num",
+        "number", "obj", "object", "offset", "old", "op", "open", "opt", "option", "order",
+        "output", "page", "param", "params", "parent", "parse", "path", "pos", "post", "prev",
+        "print", "process", "prop", "props", "ptr", "push", "put", "query", "raise", "raw",
+        "read", "record", "ref", "remove", "render", "reply", "req", "request", "res", "reset",
+        "resp", "response", "result", "ret", "right", "root", "route", "row", "save", "search",
+        "select", "send", "server", "service", "short", "show", "size", "sort", "source", "spec",
+        "src", "stack", "start", "stat", "status", "step", "stop", "store", "str", "stream",
+        "style", "sub", "submit", "sum", "table", "tag", "target", "task", "temp", "test", "text",
+        "throw", "time", "timeout", "title", "tmp", "top", "total", "tree", "try", "uid",
+        "update", "url", "user", "util", "val", "valid", "validate", "value", "version", "view",
+        "warn", "width", "window", "write",
+    }
+)  # fmt: skip
+GENERIC_WEIGHT = 0.3
+
+# Weight of a synonym (concept) match relative to a literal token match. Each query token is
+# credited once per card: literally when the card contains it, otherwise through a concept.
+CONCEPT_WEIGHT = 0.8
+
+# `score = evidence / (evidence + SCORE_HALF_SATURATION)` maps the unbounded BM25 evidence
+# to [0, 1) with a fixed constant, so equal evidence gives an equal score on every query.
+SCORE_HALF_SATURATION = 4.0
+
+# Minimum `score` for a hit to be reported as a confident match. Chosen on the benchmark's
+# negative split: the lowest two-decimal value at which at most 5% of the negative fixtures
+# still get a canonical hit at or above it. The benchmark recomputes that value on every
+# run and reports it next to this constant (`calibration` in the output of
+# `python benchmarks/eval_recall.py`, and benchmarks/RESULTS.md), together with what the
+# threshold costs on positives. It is an in-sample choice on a small set.
+CONFIDENCE_THRESHOLD = 0.5
+
+# A low k1 saturates term frequency quickly: cards are short, and a word repeated across
+# a card's fields is one signal, not several.
+_BM25_K1 = 0.6
+_BM25_B = 0.75
+_CONCEPT_PREFIX = "~"
+_PHRASE_TRIGGER = ""
+_PORTER_NO_UNDOUBLE = frozenset("lsz")
+
+
+def _undouble(stem: str) -> str:
+    if len(stem) > 3 and stem[-1] == stem[-2] and stem[-1] not in _PORTER_NO_UNDOUBLE:
+        return stem[:-1]
+    return stem
+
+
+def _stem(token: str) -> str:
+    """Light deterministic suffix stripper: plural, -ed, -ing and a final -e."""
+    t = token
+    if len(t) > 4 and t.endswith("ies"):
+        t = t[:-3] + "y"
+    elif len(t) > 4 and t.endswith(("sses", "shes", "ches", "xes", "zes")):
+        t = t[:-2]
+    elif len(t) > 2 and t.endswith("s") and not t.endswith(("ss", "us", "is")):
+        t = t[:-1]
+    if len(t) > 4 and t.endswith("ied"):
+        t = t[:-3] + "y"
+    elif len(t) > 5 and t.endswith("ing"):
+        t = _undouble(t[:-3])
+    elif len(t) > 4 and t.endswith("ed") and not t.endswith("eed"):
+        t = _undouble(t[:-2])
+    if len(t) > 3 and t.endswith("e"):
+        t = t[:-1]
+    return t
+
+
+def _build_concept_index() -> tuple[
+    dict[str, tuple[str, ...]], dict[tuple[str, ...], tuple[str, ...]]
+]:
+    single: dict[str, list[str]] = {}
+    phrases: dict[tuple[str, ...], list[str]] = {}
+    for concept, members in CONCEPT_LEXICON.items():
+        for member in members:
+            stems = tuple(_stem(tok) for tok in _tokenize_doc(member))
+            if not stems:
                 continue
-            idf = math.log(1.0 + (n_docs - df[q] + 0.5) / (df[q] + 0.5))
-            freq = tf[q]
-            denom = freq + k1 * (1.0 - b + b * (dl / max(avgdl, 1.0)))
-            score += idf * (freq * (k1 + 1.0)) / max(denom, 1e-9)
-        scores.append(score)
+            if len(stems) == 1:
+                bucket = single.setdefault(stems[0], [])
+            else:
+                bucket = phrases.setdefault(stems, [])
+            if concept not in bucket:
+                bucket.append(concept)
+    return (
+        {k: tuple(v) for k, v in single.items()},
+        {k: tuple(v) for k, v in phrases.items()},
+    )
 
-    max_score = max(scores, default=0.0)
-    if max_score > 0:
-        return [s / max_score for s in scores]
-    return scores
+
+_RANK_STOP_STEMS = frozenset(_stem(word) for word in _RANK_STOPWORDS)
+_GENERIC_STEMS = frozenset(_stem(word) for word in GENERIC_CODE_WORDS)
+_CONCEPT_SINGLE, _CONCEPT_PHRASES = _build_concept_index()
+_PHRASE_LENGTHS = tuple(sorted({len(k) for k in _CONCEPT_PHRASES}))
+
+
+@dataclass
+class _Analysis:
+    """Ranking terms of one text: stems and `~concept` keys, with how each concept arose."""
+
+    terms: list[str] = field(default_factory=list)
+    surface: dict[str, str] = field(default_factory=dict)
+    # concept key -> stems of the single words that produced it (`_PHRASE_TRIGGER` for a phrase)
+    triggers: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _analyze(text: str, *, expand_concepts: bool = True) -> _Analysis:
+    """Turn text into ranking terms (stems plus `~concept` keys) and their surface forms."""
+    raw = _tokenize_doc(text)
+    stems = [_stem(tok) for tok in raw]
+    out = _Analysis()
+    for tok, stem in zip(raw, stems, strict=True):
+        if tok in _RANK_STOPWORDS or stem in _RANK_STOP_STEMS:
+            continue
+        out.terms.append(stem)
+        out.surface.setdefault(stem, tok)
+        if expand_concepts:
+            for concept in _CONCEPT_SINGLE.get(stem, ()):
+                key = _CONCEPT_PREFIX + concept
+                out.terms.append(key)
+                out.surface.setdefault(key, tok)
+                out.triggers.setdefault(key, set()).add(stem)
+    if expand_concepts:
+        for n in _PHRASE_LENGTHS:
+            for i in range(len(stems) - n + 1):
+                for concept in _CONCEPT_PHRASES.get(tuple(stems[i : i + n]), ()):
+                    key = _CONCEPT_PREFIX + concept
+                    out.terms.append(key)
+                    out.surface.setdefault(key, " ".join(raw[i : i + n]))
+                    out.triggers.setdefault(key, set()).add(_PHRASE_TRIGGER)
+    return out
+
+
+def _query_weights(analysis: _Analysis) -> dict[str, float]:
+    """Per-term query weights: generic code words and synonym matches count for less."""
+    weights: dict[str, float] = {}
+    for term in dict.fromkeys(analysis.terms):
+        if not term.startswith(_CONCEPT_PREFIX):
+            weights[term] = GENERIC_WEIGHT if term in _GENERIC_STEMS else 1.0
+    for term in dict.fromkeys(analysis.terms):
+        if term.startswith(_CONCEPT_PREFIX):
+            factor = max(
+                1.0 if trig == _PHRASE_TRIGGER else weights.get(trig, 1.0)
+                for trig in analysis.triggers[term]
+            )
+            weights[term] = CONCEPT_WEIGHT * factor
+    return weights
+
+
+class _Bm25Corpus:
+    """BM25 statistics over one tier's cards. Scores are raw (never rescaled per query)."""
+
+    def __init__(self, docs: list[list[str]]) -> None:
+        self.tfs = [Counter(doc) for doc in docs]
+        self.lengths = [len(doc) for doc in docs]
+        self.n_docs = len(docs)
+        self.avgdl = (sum(self.lengths) / self.n_docs) if self.n_docs else 0.0
+        self.df: Counter[str] = Counter()
+        for tf in self.tfs:
+            self.df.update(tf.keys())
+
+    def idf(self, term: str) -> float:
+        df = self.df.get(term, 0)
+        return math.log(1.0 + (self.n_docs - df + 0.5) / (df + 0.5))
+
+    @property
+    def unit_idf(self) -> float:
+        """IDF of a term that occurs in exactly one document of this corpus."""
+        return math.log(1.0 + (self.n_docs - 0.5) / 1.5)
+
+    def score(
+        self,
+        weights: dict[str, float],
+        triggers: dict[str, set[str]],
+        idx: int,
+    ) -> tuple[float, list[str]]:
+        """Raw BM25 of the weighted query against document `idx`, plus the matched terms.
+
+        Literal terms are credited first. A concept is credited only when none of the
+        query tokens that produced it already matched the document literally.
+        """
+        tf = self.tfs[idx]
+        norm = _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (self.lengths[idx] / max(self.avgdl, 1.0)))
+        total = 0.0
+        matched: list[str] = []
+        credited: set[str] = set()
+        for want_concept in (False, True):
+            for term, weight in weights.items():
+                if term.startswith(_CONCEPT_PREFIX) != want_concept:
+                    continue
+                freq = tf.get(term, 0)
+                if not freq:
+                    continue
+                if want_concept and credited.intersection(triggers.get(term, ())):
+                    continue
+                total += weight * self.idf(term) * (freq * (_BM25_K1 + 1.0)) / (freq + norm)
+                matched.append(term)
+                if not want_concept:
+                    credited.add(term)
+        return total, matched
+
+
+def _matched_surface_terms(matched: list[str], surface: dict[str, str]) -> list[str]:
+    """Human-readable evidence: literal query tokens, then `surface~concept` synonym hits."""
+    out = [surface[t] for t in matched if not t.startswith(_CONCEPT_PREFIX)]
+    out.extend(f"{surface[t]}{t}" for t in matched if t.startswith(_CONCEPT_PREFIX))
+    return out
 
 
 def materialize_vss_table(
@@ -339,7 +823,7 @@ def materialize_vss_table(
 
 @dataclass
 class QueryHit:
-    """Single ranked hit from hybrid SQL + Autogram + vector search."""
+    """Single ranked hit from the hybrid Autogram + BM25 (+ optional vector) ranker."""
 
     tier: str
     item_id: str
@@ -357,6 +841,8 @@ class QueryHit:
     bm25_score: float
     autogram_score: float
     vector_score: float
+    confident: bool = False
+    matched_terms: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize hit to JSON-friendly dictionary."""
@@ -374,105 +860,57 @@ class QueryHit:
             "common_exceptions": self.common_exceptions,
             "inductive_helpers": self.inductive_helpers,
             "score": round(self.score, 4),
+            "confident": self.confident,
+            "matched_terms": self.matched_terms,
             "bm25_score": round(self.bm25_score, 4),
             "autogram_score": round(self.autogram_score, 4),
             "vector_score": round(self.vector_score, 4),
         }
 
 
-def hybrid_query(
+def _check_filter(name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    return value or None
+
+
+def _fetch_candidates(
     conn: duckdb.DuckDBPyConnection,
-    query_text: str,
     *,
-    query_embedding: list[float] | None = None,
-    domain: str | None = None,
-    structural_pattern: str | None = None,
-    include_unmapped_clusters: bool = True,
-    limit: int = 10,
+    query_embedding: list[float] | None,
+    include_unmapped_clusters: bool,
 ) -> list[dict[str, Any]]:
-    """Run hybrid Autogram + BM25 + optional cosine-similarity retrieval across both tiers."""
-    signals = extract_code_signals(query_text)
-    query_tokens = signals["tokens"] or _tokenize_doc(query_text)
-    inferred_domains = set(signals["domain_hints"])
+    """Load every searchable card (both tiers) with its optional cosine similarity."""
 
-    # Tier 1: canonical invariants
-    t1_filters: list[str] = []
-    t1_params: list[Any] = []
-    if domain:
-        t1_filters.append("list_contains(domains, ?)")
-        t1_params.append(domain)
-    if structural_pattern:
-        t1_filters.append("structural_pattern = ?")
-        t1_params.append(structural_pattern)
-
-    where_t1 = f"WHERE {' AND '.join(t1_filters)}" if t1_filters else ""
-    vec_expr_t1 = "0.0::DOUBLE AS vec_sim"
-    t1_select_params: list[Any] = []
-    if query_embedding is not None:
-        vec_dim = len(query_embedding)
-        vec_expr_t1 = (
-            f"CASE WHEN embedding IS NOT NULL AND length(embedding) = {vec_dim} "
-            "THEN COALESCE(list_cosine_similarity(embedding, ?::FLOAT[]), 0.0) "
+    def vec_expr(column: str) -> tuple[str, list[Any]]:
+        if query_embedding is None:
+            return "0.0::DOUBLE AS vec_sim", []
+        dim = len(query_embedding)
+        sql = (
+            f"CASE WHEN {column} IS NOT NULL AND length({column}) = {dim} "
+            f"THEN COALESCE(list_cosine_similarity({column}, ?::FLOAT[]), 0.0) "
             "ELSE 0.0 END AS vec_sim"
         )
-        t1_select_params.append(query_embedding)
-
-    t1_rows = conn.execute(
-        f"""
-        SELECT
-            invariant_id,
-            name,
-            structural_pattern,
-            domains,
-            summary,
-            when_to_use,
-            common_exceptions,
-            inductive_helpers,
-            empirical_predicate_count,
-            lean_symbols,
-            {vec_expr_t1}
-        FROM v_agent_invariant_catalog
-        {where_t1}
-        """,
-        t1_select_params + t1_params,
-    ).fetchall()
+        return sql, [query_embedding]
 
     candidates: list[dict[str, Any]] = []
-    docs: list[list[str]] = []
-
-    for row in t1_rows:
-        (
-            inv_id,
-            name,
-            pattern,
-            domains,
-            summary,
-            when_to_use,
-            common_exceptions,
-            inductive_helpers,
-            emp_count,
-            lean_syms,
-            vec_sim,
-        ) = row
-        domains = domains or []
-        when_to_use = when_to_use or []
-        common_exceptions = common_exceptions or []
-        inductive_helpers = inductive_helpers or []
-        lean_syms = lean_syms or []
-        card_text = " ".join(
-            [
-                inv_id,
-                name,
-                pattern or "",
-                " ".join(domains),
-                summary,
-                " ".join(when_to_use),
-                " ".join(common_exceptions),
-                " ".join(inductive_helpers),
-            ]
+    expr, params = vec_expr("embedding")
+    rows = conn.execute(
+        f"""
+        SELECT invariant_id, name, structural_pattern, domains, summary, when_to_use,
+               common_exceptions, inductive_helpers, empirical_predicate_count, lean_symbols,
+               {expr}
+        FROM v_agent_invariant_catalog
+        ORDER BY invariant_id ASC
+        """,
+        params,
+    ).fetchall()
+    for inv_id, name, pattern, domains, summary, w2u, excs, helpers, emp, syms, vec in rows:
+        domains, w2u, excs, helpers, syms = (
+            list(x or []) for x in (domains, w2u, excs, helpers, syms)
         )
-        doc_tokens = _tokenize_doc(card_text)
-        docs.append(doc_tokens)
         candidates.append(
             {
                 "tier": "canonical",
@@ -481,63 +919,33 @@ def hybrid_query(
                 "structural_pattern": pattern,
                 "domains": domains,
                 "summary": summary,
-                "formalized": len(lean_syms) > 0,
-                "empirical_predicate_count": int(emp_count or 0),
-                "lean_symbols": lean_syms,
-                "when_to_use": when_to_use,
-                "common_exceptions": common_exceptions,
-                "inductive_helpers": inductive_helpers,
-                "doc_tokens": set(doc_tokens),
-                "vec_sim": max(0.0, float(vec_sim or 0.0)),
+                "formalized": len(syms) > 0,
+                "empirical_predicate_count": int(emp or 0),
+                "lean_symbols": syms,
+                "when_to_use": w2u,
+                "common_exceptions": excs,
+                "inductive_helpers": helpers,
+                "card_text": " ".join(
+                    [inv_id, name, pattern or "", " ".join(domains), summary, " ".join(w2u),
+                     " ".join(excs), " ".join(helpers)]
+                ),
+                "vec_sim": max(0.0, float(vec or 0.0)),
             }
-        )
+        )  # fmt: skip
 
-    # Tier 2: unmapped empirical clusters
     if include_unmapped_clusters:
-        t2_filters: list[str] = []
-        t2_params: list[Any] = []
-        if domain:
-            t2_filters.append("list_contains(domain_hints, ?)")
-            t2_params.append(domain)
-        if structural_pattern:
-            t2_filters.append("structural_hint = ?")
-            t2_params.append(structural_pattern)
-
-        where_t2 = f"WHERE {' AND '.join(t2_filters)}" if t2_filters else ""
-        vec_expr_t2 = "0.0::DOUBLE AS vec_sim"
-        t2_select_params: list[Any] = []
-        if query_embedding is not None:
-            vec_dim = len(query_embedding)
-            vec_expr_t2 = (
-                f"CASE WHEN centroid IS NOT NULL AND length(centroid) = {vec_dim} "
-                "THEN COALESCE(list_cosine_similarity(centroid, ?::FLOAT[]), 0.0) "
-                "ELSE 0.0 END AS vec_sim"
-            )
-            t2_select_params.append(query_embedding)
-
-        t2_rows = conn.execute(
+        expr, params = vec_expr("centroid")
+        rows = conn.execute(
             f"""
-            SELECT
-                cluster_id,
-                label,
-                structural_hint,
-                domain_hints,
-                summary,
-                member_count,
-                {vec_expr_t2}
+            SELECT cluster_id, label, structural_hint, domain_hints, summary, member_count, {expr}
             FROM v_agent_unmapped_clusters
-            {where_t2}
+            ORDER BY cluster_id ASC
             """,
-            t2_select_params + t2_params,
+            params,
         ).fetchall()
-
-        for row in t2_rows:
-            cid, label, hint, dom_hints, summary, member_count, vec_sim = row
-            dom_hints = dom_hints or []
+        for cid, label, hint, dom_hints, summary, member_count, vec in rows:
+            dom_hints = list(dom_hints or [])
             summary_str = summary or ""
-            card_text = " ".join([cid, label, hint or "", " ".join(dom_hints), summary_str])
-            doc_tokens = _tokenize_doc(card_text)
-            docs.append(doc_tokens)
             candidates.append(
                 {
                     "tier": "empirical_cluster",
@@ -552,56 +960,198 @@ def hybrid_query(
                     "when_to_use": [],
                     "common_exceptions": [],
                     "inductive_helpers": [],
-                    "doc_tokens": set(doc_tokens),
-                    "vec_sim": max(0.0, float(vec_sim or 0.0)),
+                    "card_text": " ".join(
+                        [cid, label, hint or "", " ".join(dom_hints), summary_str]
+                    ),
+                    "vec_sim": max(0.0, float(vec or 0.0)),
                 }
             )
+    return candidates
 
-    bm25 = _bm25_scores(query_tokens, docs)
-    query_token_set = set(query_tokens)
+
+def card_texts(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    include_unmapped_clusters: bool = False,
+) -> dict[str, str]:
+    """Return `{item_id: card text}` exactly as the ranker indexes it (for baselines/audits)."""
+    candidates = _fetch_candidates(
+        conn, query_embedding=None, include_unmapped_clusters=include_unmapped_clusters
+    )
+    return {item["id"]: item["card_text"] for item in candidates}
+
+
+def card_tokens(text: str) -> list[str]:
+    """Identifier tokens of `text` (shared tokenizer, duplicates kept, no stemming)."""
+    return _tokenize_doc(text)
+
+
+def suggest_invariants(
+    conn: duckdb.DuckDBPyConnection,
+    query_text: str,
+    *,
+    query_embedding: list[float] | None = None,
+    domain: str | None = None,
+    structural_pattern: str | None = None,
+    include_unmapped_clusters: bool = True,
+    limit: int = 10,
+    expand_concepts: bool = True,
+) -> dict[str, Any]:
+    """Rank catalog items for a code/DDL/spec snippet and say whether any match is confident.
+
+    Scoring is the same function on every query, so scores are comparable across queries:
+
+    * `bm25_score`: raw BM25 of the query's identifier tokens against the item's card text.
+      Tokens are split by `tokenize_identifier` and lightly stemmed. Words in
+      `GENERIC_CODE_WORDS` count at `GENERIC_WEIGHT`; a token the card lacks can still match
+      through a `CONCEPT_LEXICON` synonym at `CONCEPT_WEIGHT`. Document statistics come from
+      all cards of the item's tier, never from the query or its filters, and Tier 2 scores
+      are rescaled so that a term unique to one card weighs the same in both tiers.
+    * `score = bm25_score / (bm25_score + SCORE_HALF_SATURATION)`, a fixed squash to [0, 1).
+      Nothing is normalised per query and no tier gets a bonus.
+    * With `query_embedding`, `score = 0.7 * lexical + 0.3 * cosine`. The CLI and the MCP
+      server never pass an embedding; this path is for API users who bring their own model.
+    * `autogram_score` is the share of the query's identifier tokens found in the card
+      (directly or through a concept). It is reported for inspection and breaks ties.
+    * `matched_terms` lists the evidence: literal tokens, then `token~concept` synonym hits.
+
+    A hit is `confident` when its lexical score reaches `CONFIDENCE_THRESHOLD`. Items with
+    no evidence at all are not returned, so an empty or unrelated query returns no hits.
+    `no_confident_match` is true when no returned hit is confident; whatever is returned
+    then is a list of low-confidence leads, not suggestions.
+
+    Scores add up over matching terms. The threshold was calibrated on function-sized
+    snippets; a whole file accumulates incidental matches and will look more confident.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError(f"limit must be an integer, got {type(limit).__name__}")
+    if limit < 1:
+        raise ValueError(f"limit must be >= 1, got {limit}")
+    if not isinstance(query_text, str):
+        raise TypeError(f"query_text must be a string, got {type(query_text).__name__}")
+    domain = _check_filter("domain", domain)
+    structural_pattern = _check_filter("structural_pattern", structural_pattern)
+
+    report: dict[str, Any] = {
+        "results": [],
+        "no_confident_match": True,
+        "confidence_threshold": CONFIDENCE_THRESHOLD,
+    }
+    query = _analyze(query_text, expand_concepts=expand_concepts)
+    if not query.terms and query_embedding is None:
+        return report
+
+    weights = _query_weights(query)
+    surface = query.surface
+    literal_terms = [t for t in weights if not t.startswith(_CONCEPT_PREFIX)]
+
+    candidates = _fetch_candidates(
+        conn,
+        query_embedding=query_embedding,
+        include_unmapped_clusters=include_unmapped_clusters,
+    )
+    by_tier: dict[str, list[int]] = {}
+    for idx, item in enumerate(candidates):
+        by_tier.setdefault(item["tier"], []).append(idx)
+    corpora = {
+        tier: _Bm25Corpus(
+            [
+                _analyze(candidates[i]["card_text"], expand_concepts=expand_concepts).terms
+                for i in idxs
+            ]
+        )
+        for tier, idxs in by_tier.items()
+    }
+    canonical_unit = corpora["canonical"].unit_idf if "canonical" in corpora else None
 
     hits: list[QueryHit] = []
-    for item, bm25_val in zip(candidates, bm25, strict=True):
-        overlap = len(query_token_set.intersection(item["doc_tokens"]))
-        autogram_val = overlap / max(len(query_token_set), 1)
-        if inferred_domains.intersection(item["domains"]):
-            autogram_val = min(1.0, autogram_val + 0.25)
+    for tier, idxs in by_tier.items():
+        corpus = corpora[tier]
+        tier_scale = 1.0
+        if canonical_unit is not None and corpus.unit_idf > 0:
+            tier_scale = canonical_unit / corpus.unit_idf
+        for pos, cand_idx in enumerate(idxs):
+            item = candidates[cand_idx]
+            if domain and domain not in item["domains"]:
+                continue
+            if structural_pattern and item["structural_pattern"] != structural_pattern:
+                continue
+            bm25_raw, matched = corpus.score(weights, query.triggers, pos)
+            bm25_val = bm25_raw * tier_scale
+            lexical = bm25_val / (bm25_val + SCORE_HALF_SATURATION)
+            vec_val = item["vec_sim"]
+            combined = lexical if query_embedding is None else 0.7 * lexical + 0.3 * vec_val
+            if combined <= 0.0:
+                continue
 
-        vec_val = item["vec_sim"]
-        tier_boost = 0.08 if item["tier"] == "canonical" else 0.0
-
-        if query_embedding is not None:
-            combined = 0.45 * bm25_val + 0.25 * autogram_val + 0.30 * vec_val + tier_boost
-        else:
-            combined = 0.65 * bm25_val + 0.35 * autogram_val + tier_boost
-
-        hits.append(
-            QueryHit(
-                tier=item["tier"],
-                item_id=item["id"],
-                name=item["name"],
-                structural_pattern=item["structural_pattern"],
-                domains=item["domains"],
-                summary=item["summary"],
-                formalized=item["formalized"],
-                empirical_predicate_count=item["empirical_predicate_count"],
-                lean_symbols=item["lean_symbols"],
-                when_to_use=item["when_to_use"],
-                common_exceptions=item["common_exceptions"],
-                inductive_helpers=item["inductive_helpers"],
-                score=combined,
-                bm25_score=bm25_val,
-                autogram_score=autogram_val,
-                vector_score=vec_val,
+            covered = {t for t in matched if not t.startswith(_CONCEPT_PREFIX)}
+            covered.update(
+                _stem(tok)
+                for t in matched
+                if t.startswith(_CONCEPT_PREFIX)
+                for tok in surface[t].split()
             )
-        )
+            coverage = len(covered.intersection(literal_terms)) / max(len(literal_terms), 1)
+            hits.append(
+                QueryHit(
+                    tier=item["tier"],
+                    item_id=item["id"],
+                    name=item["name"],
+                    structural_pattern=item["structural_pattern"],
+                    domains=item["domains"],
+                    summary=item["summary"],
+                    formalized=item["formalized"],
+                    empirical_predicate_count=item["empirical_predicate_count"],
+                    lean_symbols=item["lean_symbols"],
+                    when_to_use=item["when_to_use"],
+                    common_exceptions=item["common_exceptions"],
+                    inductive_helpers=item["inductive_helpers"],
+                    score=combined,
+                    bm25_score=bm25_val,
+                    autogram_score=coverage,
+                    vector_score=vec_val,
+                    confident=lexical >= CONFIDENCE_THRESHOLD,
+                    matched_terms=_matched_surface_terms(matched, surface),
+                )
+            )
 
     hits.sort(
         key=lambda h: (
             -h.score,
-            -h.empirical_predicate_count,
+            -h.autogram_score,
             0 if h.formalized else 1,
+            -h.empirical_predicate_count,
             h.item_id,
         )
     )
-    return [h.to_dict() for h in hits[:limit]]
+    top = hits[:limit]
+    report["results"] = [h.to_dict() for h in top]
+    report["no_confident_match"] = not any(h.confident for h in top)
+    return report
+
+
+def hybrid_query(
+    conn: duckdb.DuckDBPyConnection,
+    query_text: str,
+    *,
+    query_embedding: list[float] | None = None,
+    domain: str | None = None,
+    structural_pattern: str | None = None,
+    include_unmapped_clusters: bool = True,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Run hybrid Autogram + BM25 + optional cosine-similarity retrieval across both tiers.
+
+    Returns the ranked hits of `suggest_invariants` (which also reports
+    `no_confident_match`). Each hit carries a query-independent `score`, a `confident`
+    flag and the `matched_terms` that produced it. An empty query returns no hits.
+    """
+    return suggest_invariants(
+        conn,
+        query_text,
+        query_embedding=query_embedding,
+        domain=domain,
+        structural_pattern=structural_pattern,
+        include_unmapped_clusters=include_unmapped_clusters,
+        limit=limit,
+    )["results"]
