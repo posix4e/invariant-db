@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import duckdb
 
@@ -71,15 +72,16 @@ DOMAIN_TITLES: dict[str, tuple[str, str]] = {
     "allocation": ("Resource Allocation, Inventory & Booking", "InvariantDB.Domains.Allocation"),
     "consensus": ("Distributed Protocols & Consensus", "InvariantDB.Domains.Consensus"),
     "storage": ("Caches, Storage & Serialization", "InvariantDB.Domains.Storage"),
-    "discovered": ("Bottom-Up Empirical Domain Templates", "InvariantDB.Domains.Discovered"),
+    "discovered": ("Additional Hand-Written Templates", "InvariantDB.Domains.Discovered"),
 }
 
 
 def _permalink(url: str, commit_sha: str | None, file_path: str, line_start: int | None) -> str:
+    path = quote(file_path, safe="/")
     if commit_sha and line_start:
-        return f"{url}/blob/{commit_sha}/{file_path}#L{line_start}"
+        return f"{url}/blob/{commit_sha}/{path}#L{line_start}"
     if commit_sha:
-        return f"{url}/blob/{commit_sha}/{file_path}"
+        return f"{url}/blob/{commit_sha}/{path}"
     return url
 
 
@@ -88,12 +90,18 @@ def _fetch_evidence_for_invariant(
     invariant_id: str,
     limit: int = 5,
 ) -> list[tuple[str, str, str, str, str]]:
+    """Distinct example predicates from the clusters linked to an invariant.
+
+    Rows from permissively licensed repositories come first (their source text can be shown);
+    for other repositories only the identifier-abstracted shape exists and it is marked as such.
+    """
     rows = conn.execute(
         """
         SELECT
             mp.language,
             mp.source_kind,
-            COALESCE(mp.raw_expression, mp.normalized_expr) AS expr,
+            mp.raw_expression,
+            mp.normalized_expr,
             r.url,
             mp.commit_sha,
             mp.file_path,
@@ -107,15 +115,21 @@ def _fetch_evidence_for_invariant(
         JOIN repos AS r
             ON r.repo_id = mp.repo_id
         WHERE icl.invariant_id = ?
-        ORDER BY cm.confidence DESC NULLS LAST, mp.predicate_id ASC
-        LIMIT ?
+        ORDER BY (mp.raw_expression IS NULL), cm.confidence DESC NULLS LAST, mp.predicate_id ASC
         """,
-        [invariant_id, limit],
+        [invariant_id],
     ).fetchall()
-    return [
-        (lang, kind, expr, _permalink(url, sha, fp, ls), lic)
-        for lang, kind, expr, url, sha, fp, ls, lic in rows
-    ]
+    out: list[tuple[str, str, str, str, str]] = []
+    seen: set[str] = set()
+    for lang, kind, raw, norm, url, sha, fp, ls, lic in rows:
+        expr = raw if raw is not None else f"{norm}  (identifier-abstracted shape)"
+        if expr in seen:
+            continue
+        seen.add(expr)
+        out.append((lang, kind, expr, _permalink(url, sha, fp, ls), lic))
+        if len(out) >= limit:
+            break
+    return out
 
 
 def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, int]:
@@ -160,12 +174,41 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
             (SELECT COUNT(*) FROM mined_predicates),
             (SELECT COUNT(*) FROM invariant_clusters),
             (SELECT COUNT(*) FROM canonical_invariants),
-            (SELECT COUNT(*) FROM lean_bindings)
+            (SELECT COUNT(*) FROM lean_bindings),
+            (SELECT COUNT(DISTINCT cluster_id) FROM invariant_cluster_links),
+            (SELECT COUNT(*) FROM v_agent_unmapped_clusters),
+            (SELECT COUNT(*) FROM invariant_clusters WHERE structural_hint = 'Noise'),
+            (SELECT COUNT(DISTINCT predicate_id) FROM cluster_memberships),
+            (SELECT COUNT(*) FROM cluster_memberships AS cm
+               JOIN invariant_cluster_links AS icl USING (cluster_id)),
+            (SELECT COUNT(*) FROM cluster_memberships AS cm
+               JOIN invariant_clusters AS ic USING (cluster_id)
+              WHERE ic.structural_hint = 'Noise'),
+            (SELECT COUNT(*) FROM mined_predicates WHERE raw_expression IS NULL),
+            (SELECT COUNT(*) FROM lean_bindings WHERE kind = 'theorem')
         """
     ).fetchone()
-    n_repos, n_preds, n_clusters, n_canon, n_bindings = (
-        int(x) for x in (counts_row or (0, 0, 0, 0, 0))
-    )
+    (
+        n_repos,
+        n_preds,
+        n_clusters,
+        n_canon,
+        n_bindings,
+        n_linked_clusters,
+        n_open_clusters,
+        n_noise_clusters,
+        n_clustered,
+        n_linked_preds,
+        n_noise_preds,
+        n_stripped,
+        n_theorems,
+    ) = (int(x) for x in (counts_row or (0,) * 13))
+    language_rows = conn.execute(
+        "SELECT language, COUNT(*) AS n FROM mined_predicates GROUP BY 1 ORDER BY n DESC, 1"
+    ).fetchall()
+    kind_rows = conn.execute(
+        "SELECT source_kind, COUNT(*) AS n FROM mined_predicates GROUP BY 1 ORDER BY n DESC, 1"
+    ).fetchall()
 
     # Index by pattern and domain
     by_pattern: dict[str, list[tuple[Any, ...]]] = {p: [] for p in PATTERN_METADATA}
@@ -204,7 +247,9 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
     # 2. Per-domain docs
     all_domains = sorted(set(DOMAIN_TITLES.keys()) | set(by_domain.keys()))
     for dom in all_domains:
-        title, lean_mod = DOMAIN_TITLES.get(dom, (dom.replace("_", " ").title(), "InvariantDB.Domains"))
+        title, lean_mod = DOMAIN_TITLES.get(
+            dom, (dom.replace("_", " ").title(), "InvariantDB.Domains")
+        )
         entries = by_domain.get(dom, [])
         lines = [
             f"# Domain: {title} (`{dom}`)",
@@ -261,7 +306,9 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
                 lines.extend(["", "### Empirical GitHub Evidence", ""])
                 for lang, kind, expr, link, lic in evidence:
                     short_expr = expr.replace("`", "'").replace("\n", " ")[:120]
-                    lines.append(f"- **{lang}** (`{kind}`, `{lic}`): `{short_expr}` — [source]({link})")
+                    lines.append(
+                        f"- **{lang}** (`{kind}`, `{lic}`): `{short_expr}` — [source]({link})"
+                    )
             lines.append("")
         (domains_dir / f"{dom}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -273,11 +320,46 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
         "",
         "## Corpus Summary",
         "",
-        f"- **Repositories Crawled**: {n_repos}",
-        f"- **Mined Predicates**: {n_preds}",
-        f"- **Empirical Clusters**: {n_clusters}",
-        f"- **Tier 1 Canonical Invariants**: {n_canon}",
-        f"- **CI-Verified Lean 4 Bindings**: {n_bindings}",
+        f"- **Repositories mined** (pinned in `data/corpus_manifest.json`): {n_repos}",
+        (
+            f"- **Mined predicates**: {n_preds}"
+            f" ({n_stripped} from repositories without a permissive license are stored as"
+            " identifier-abstracted shapes only)"
+        ),
+        (
+            f"- **Clusters**: {n_clusters} covering {n_clustered} predicates;"
+            f" the other {n_preds - n_clustered} predicates are unclustered outliers"
+        ),
+        (
+            f"  - linked to a Tier 1 invariant after review: {n_linked_clusters} clusters"
+            f" ({n_linked_preds} predicates)"
+        ),
+        (
+            f"  - open Tier 2 clusters with a coherent theme: {n_open_clusters} clusters"
+            f" ({n_clustered - n_linked_preds - n_noise_preds} predicates)"
+        ),
+        (
+            f"  - reviewed as having no coherent theme (`Noise`): {n_noise_clusters} clusters"
+            f" ({n_noise_preds} predicates)"
+        ),
+        f"- **Tier 1 canonical invariants**: {n_canon}",
+        (
+            f"- **Lean 4 bindings**: {n_bindings} ({n_theorems} theorems);"
+            " existence, kind and axioms are checked in CI"
+        ),
+        "",
+        "| Language | Predicates |",
+        "| --- | ---: |",
+        *[f"| {lang} | {n} |" for lang, n in language_rows],
+        "",
+        "| Source kind | Predicates |",
+        "| --- | ---: |",
+        *[f"| `{kind}` | {n} |" for kind, n in kind_rows],
+        "",
+        (
+            '"Empirical support" below is the number of predicates in clusters a reviewer linked to the'
+            " invariant; see `data/curation/cluster_labels.json` for each link's rationale."
+        ),
         "",
         "---",
         "",
@@ -311,7 +393,13 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
             f"| [{title}](domains/{dom}.md) (`{dom}`) | `{lean_mod}` | {len(entries)} | {emp_total} |"
         )
 
-    extra_domains = sorted(d for d in by_domain if d not in DOMAIN_TITLES and d in DOMAIN_SIGNAL_KEYWORDS or (d not in DOMAIN_TITLES and by_domain.get(d)))
+    extra_domains = sorted(
+        d
+        for d in by_domain
+        if d not in DOMAIN_TITLES
+        and d in DOMAIN_SIGNAL_KEYWORDS
+        or (d not in DOMAIN_TITLES and by_domain.get(d))
+    )
     for dom in extra_domains:
         if dom in DOMAIN_TITLES:
             continue

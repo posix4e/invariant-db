@@ -8,8 +8,8 @@
 - **Structural Pattern**: [`Bounded`](../patterns/bounded.md)
 - **Empirical Predicate Support**: 0
 - **Summary**: Rate-limiter token counts stay bounded within [0, maxBurst] across consumption and refills.
-- **Formal Sketch**: `IsInvariant ts (TokenBucketBounded tokens maxBurst)`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.Example.gateway_tokens_bounded`, `InvariantDB.Domains.Discovered.TokenBucketBounded`
+- **Formal Sketch**: `∀ burst, IsInvariant (Example.gatewaySystem burst).toTransitionSystem (TokenBucketBounded (fun s => s.tokens) burst)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.Example.gateway_nonvacuous`, `InvariantDB.Domains.Discovered.Example.gateway_token_bucket`, `InvariantDB.Domains.Discovered.Example.gateway_tokens_bounded`, `InvariantDB.Domains.Discovered.TokenBucketBounded`
 
 ### When to Use (Trigger Signals)
 - [ ] `rate`

@@ -1,26 +1,93 @@
-"""Agent-friendly CLI for querying and managing invariant-db."""
+"""Agent-friendly CLI for querying and managing invariant-db.
+
+Every subcommand prints exactly one JSON document on stdout and exits 0 on success.
+On failure it prints a JSON object `{"error": {"code", "message", ...}}` on stderr,
+prints nothing on stdout, and exits non-zero (2 for usage or input errors, 1 otherwise).
+"""
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import duckdb
 
-from invariant_miner.cluster_review import apply_cluster_labels, dump_clusters_for_review
-from invariant_miner.db import init_db
+from invariant_miner.cluster_review import (
+    DEFAULT_REVIEW_SAMPLES,
+    apply_cluster_labels,
+    dump_clusters_for_review,
+)
 from invariant_miner.exporter import export_catalog_clean, verify_catalog_up_to_date
 from invariant_miner.lean_check import (
     check_canonical_coverage,
+    check_theorem_coverage,
     extract_lean_snippet,
     generate_bindings_check,
 )
-from invariant_miner.query import extract_code_signals, hybrid_query
+from invariant_miner.query import extract_code_signals, suggest_invariants
 from invariant_miner.site_builder import build_site
 from invariant_miner.snapshots import export_snapshots, rebuild_db
+
+EXIT_FAILURE = 1
+EXIT_USAGE = 2
+DEFAULT_QUERY_LIMIT = 8
+
+
+class CliError(Exception):
+    """A failure that is reported to the caller as a JSON error object."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "error",
+        exit_code: int = EXIT_FAILURE,
+        **details: Any,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.exit_code = exit_code
+        self.details = details
+
+
+def _json_text(payload: Any) -> str:
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+    return json.dumps(payload, indent=2, ensure_ascii="utf" not in encoding)
+
+
+def _emit(payload: Any) -> None:
+    """Print one JSON document on stdout."""
+    print(_json_text(payload))
+
+
+def _emit_error(code: str, message: str, **details: Any) -> None:
+    """Print one JSON error object on stderr."""
+    body = {"code": code, "message": message, **details}
+    print(_json_text({"error": body}), file=sys.stderr)
+
+
+class _JsonArgumentParser(argparse.ArgumentParser):
+    """Argument parser whose usage errors are JSON objects on stderr (exit code 2)."""
+
+    def error(self, message: str) -> NoReturn:
+        _emit_error("usage", message, usage=self.format_usage().strip())
+        raise SystemExit(EXIT_USAGE)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {value!r}") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {number}")
+    return number
 
 
 def _default_repo_root() -> Path:
@@ -33,9 +100,52 @@ def _open_db(
     data_dir: Path,
     embeddings_dir: Path | None,
 ) -> duckdb.DuckDBPyConnection:
-    if db_path and Path(db_path).is_file():
+    """Open `--db` read-only, or rebuild an in-memory database from `data_dir`."""
+    if db_path:
+        if not Path(db_path).is_file():
+            raise CliError(f"--db file does not exist: {db_path}", code="db_not_found")
         return duckdb.connect(db_path, read_only=True)
+    if not Path(data_dir).is_dir():
+        raise CliError(f"--data-dir does not exist: {data_dir}", code="data_dir_not_found")
     return rebuild_db(":memory:", data_dir=data_dir, embeddings_dir=embeddings_dir)
+
+
+def query_by_code_payload(
+    conn: duckdb.DuckDBPyConnection,
+    text: str,
+    *,
+    domain: str | None = None,
+    structural_pattern: str | None = None,
+    include_clusters: bool = True,
+    limit: int = DEFAULT_QUERY_LIMIT,
+) -> dict[str, Any]:
+    """Payload shared by `query-by-code` and the MCP `query_by_code` tool."""
+    if not text.strip():
+        raise ValueError("the code snippet is empty")
+    report = suggest_invariants(
+        conn,
+        text,
+        domain=domain,
+        structural_pattern=structural_pattern,
+        include_unmapped_clusters=include_clusters,
+        limit=limit,
+    )
+    return {"signals": extract_code_signals(text), **report}
+
+
+def _known_domains(conn: duckdb.DuckDBPyConnection) -> list[str]:
+    rows = conn.execute(
+        """
+        SELECT DISTINCT d FROM (
+            SELECT unnest(domains) AS d FROM canonical_invariants
+            UNION ALL
+            SELECT unnest(domain_hints) AS d FROM v_agent_unmapped_clusters
+        )
+        WHERE d IS NOT NULL
+        ORDER BY d ASC
+        """
+    ).fetchall()
+    return [r[0] for r in rows]
 
 
 def _lookup_domain(conn: duckdb.DuckDBPyConnection, domain: str) -> dict[str, Any]:
@@ -60,8 +170,10 @@ def _lookup_domain(conn: duckdb.DuckDBPyConnection, domain: str) -> dict[str, An
         """,
         [domain],
     ).fetchall()
-    return {
+    found = bool(canon_rows or cluster_rows)
+    payload: dict[str, Any] = {
         "domain": domain,
+        "found": found,
         "canonical_invariants": [
             {
                 "invariant_id": r[0],
@@ -88,6 +200,28 @@ def _lookup_domain(conn: duckdb.DuckDBPyConnection, domain: str) -> dict[str, An
             for r in cluster_rows
         ],
     }
+    if not found:
+        payload["known_domains"] = _known_domains(conn)
+    return payload
+
+
+def _template_suggestions(conn: duckdb.DuckDBPyConnection, target: str) -> list[str]:
+    candidates: list[str] = [
+        r[0]
+        for r in conn.execute(
+            "SELECT invariant_id FROM canonical_invariants ORDER BY invariant_id ASC"
+        ).fetchall()
+    ]
+    for mod, sym in conn.execute(
+        "SELECT DISTINCT lean_module, lean_symbol FROM lean_bindings ORDER BY 1, 2"
+    ).fetchall():
+        candidates.extend([sym, f"{mod}.{sym}"])
+    needle = target.lower()
+    out = [c for c in candidates if needle and needle in c.lower()]
+    for close in difflib.get_close_matches(target, candidates, n=5, cutoff=0.6):
+        if close not in out:
+            out.append(close)
+    return out[:5]
 
 
 def _get_lean_template(
@@ -134,7 +268,10 @@ def _get_lean_template(
                 "lean_snippet": extract_lean_snippet(lean_root, mod, sym),
             }
         )
-    return {"query": target, "templates": templates}
+    payload: dict[str, Any] = {"query": target, "found": bool(templates), "templates": templates}
+    if not templates:
+        payload["suggestions"] = _template_suggestions(conn, target)
+    return payload
 
 
 def _list_exceptions(
@@ -178,37 +315,80 @@ def build_parser() -> argparse.ArgumentParser:
     root = _default_repo_root()
     json_parent = argparse.ArgumentParser(add_help=False)
     json_parent.add_argument(
-        "--json", action="store_true", default=argparse.SUPPRESS, help="Emit JSON output."
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Accepted for compatibility; output is always JSON.",
     )
 
-    parser = argparse.ArgumentParser(prog="invariant-db", description="Query and manage invariant-db.")
-    parser.add_argument("--db", default=None, help="Optional existing .duckdb file path.")
+    parser = _JsonArgumentParser(
+        prog="invariant-db",
+        description=(
+            "Query and manage invariant-db. Every subcommand prints one JSON document on "
+            "stdout; errors are a JSON object on stderr with a non-zero exit code."
+        ),
+    )
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="Existing .duckdb file to open read-only (default: rebuild in memory from --data-dir).",
+    )
     parser.add_argument("--data-dir", default=str(root / "data"), help="Path to git-tracked data/.")
-    parser.add_argument("--embeddings-dir", default=None, help="Optional release embeddings dir.")
-    parser.add_argument("--lean-dir", default=str(root / "lean"), help="Path to Lean 4 library root.")
-    parser.add_argument("--json", action="store_true", default=False, help="Emit JSON output.")
+    parser.add_argument(
+        "--embeddings-dir",
+        default=None,
+        help=(
+            "Directory of release embedding Parquet files to hydrate stored vectors (used by "
+            "rebuild-db and export-snapshots). query-by-code does not use them: this CLI does "
+            "not embed queries."
+        ),
+    )
+    parser.add_argument(
+        "--lean-dir", default=str(root / "lean"), help="Path to Lean 4 library root."
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="Accepted for compatibility; output is always JSON.",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     q = sub.add_parser(
-        "query-by-code", parents=[json_parent], help="Suggest invariants from code, SQL, or signatures."
+        "query-by-code",
+        parents=[json_parent],
+        help="Suggest invariants for a code, SQL or spec snippet (lexical ranking, no embeddings).",
+        description=(
+            "Rank catalog items for a snippet given with exactly one of --code, --file or '-' "
+            "(stdin). Ranking is lexical: identifier tokens, a concept lexicon and BM25. "
+            "Scores are comparable across queries; `no_confident_match` is true when no hit "
+            "reaches `confidence_threshold`."
+        ),
     )
+    q.add_argument("stdin", nargs="?", choices=["-"], default=None, metavar="-",
+                   help="Read the snippet from stdin.")  # fmt: skip
     q.add_argument("--code", default=None, help="Inline code/SQL/text snippet.")
-    q.add_argument("--file", default=None, help="Read snippet from file path.")
-    q.add_argument("--domain", default=None, help="Optional domain filter.")
-    q.add_argument("--pattern", default=None, help="Optional structural pattern filter.")
-    q.add_argument("--limit", type=int, default=8, help="Maximum hits to return.")
+    q.add_argument("--file", default=None, help="Read the snippet from this file ('-' for stdin).")
+    q.add_argument("--domain", default=None, help="Only items in this domain.")
+    q.add_argument("--pattern", default=None, help="Only items with this structural pattern.")
+    q.add_argument(
+        "--limit",
+        type=_positive_int,
+        default=DEFAULT_QUERY_LIMIT,
+        help=f"Maximum hits to return, >= 1 (default {DEFAULT_QUERY_LIMIT}).",
+    )
     q.add_argument("--no-clusters", action="store_true", help="Exclude unmapped Tier 2 clusters.")
 
     ld = sub.add_parser(
         "lookup-domain", parents=[json_parent], help="List invariants and clusters for a domain."
     )
-    ld.add_argument("domain", help="Domain slug (e.g. ledger, auth, workflow, allocation, consensus, storage).")
+    ld.add_argument("domain", help="Domain slug, e.g. ledger. Unknown slugs list the known ones.")
 
     lt = sub.add_parser(
         "get-lean-template", parents=[json_parent], help="Retrieve Lean 4 template & module import."
     )
-    lt.add_argument("target", help="Canonical invariant_id or Lean symbol name.")
+    lt.add_argument("target", help="Canonical invariant_id, Lean symbol, or Module.Symbol.")
 
     le = sub.add_parser(
         "list-exceptions", parents=[json_parent], help="List common exceptions for invariants."
@@ -217,9 +397,10 @@ def build_parser() -> argparse.ArgumentParser:
     le.add_argument("--pattern", default=None, help="Optional structural pattern filter.")
 
     rb = sub.add_parser(
-        "rebuild-db", parents=[json_parent], help="Rebuild a DuckDB file from data/ snapshots."
+        "rebuild-db", parents=[json_parent], help="Build a DuckDB file from data/ snapshots."
     )
     rb.add_argument("out_db", help="Output .duckdb file path.")
+    rb.add_argument("--force", action="store_true", help="Replace the output file if it exists.")
 
     es = sub.add_parser(
         "export-snapshots", parents=[json_parent], help="Export DuckDB tables to data/ snapshots."
@@ -227,32 +408,68 @@ def build_parser() -> argparse.ArgumentParser:
     es.add_argument("source_db", help="Source .duckdb file path.")
 
     ec = sub.add_parser(
-        "export-catalog", parents=[json_parent], help="Render or verify Markdown catalog under catalog/."
+        "export-catalog",
+        parents=[json_parent],
+        help="Render or verify Markdown catalog under catalog/.",
     )
-    ec.add_argument("--catalog-dir", default=str(root / "catalog"), help="Target catalog/ directory.")
+    ec.add_argument(
+        "--catalog-dir", default=str(root / "catalog"), help="Target catalog/ directory."
+    )
     ec.add_argument("--check", action="store_true", help="Fail if catalog/ is out of date.")
 
     cl = sub.add_parser(
-        "check-lean", parents=[json_parent], help="Generate Lean BindingsCheck.lean from data/canonical/."
+        "check-lean",
+        parents=[json_parent],
+        help=(
+            "Generate the Lean cross-check file from data/canonical/ and require every canonical"
+            " invariant to have a binding, at least one of them a theorem."
+        ),
     )
     cl.add_argument(
         "--out",
         default=str(root / "lean" / "InvariantDB" / "Generated" / "BindingsCheck.lean"),
         help="Output Lean file path.",
     )
+    cl.add_argument(
+        "--no-elaborate-sketches",
+        action="store_true",
+        help="Only resolve the identifiers of each formal_sketch instead of type-checking it.",
+    )
 
     dc = sub.add_parser(
-        "dump-clusters", parents=[json_parent], help="Dump empirical clusters with samples for LLM review."
+        "dump-clusters",
+        parents=[json_parent],
+        help="Dump every cluster with statistics and a seeded random sample of members for review.",
     )
     dc.add_argument("--out", required=True, help="Output JSON file path.")
-    dc.add_argument("--max-samples", type=int, default=5, help="Representative samples per cluster.")
+    dc.add_argument(
+        "--max-samples",
+        type=_positive_int,
+        default=DEFAULT_REVIEW_SAMPLES,
+        help="Random member samples per cluster.",
+    )
 
     ac = sub.add_parser(
         "apply-cluster-labels",
         parents=[json_parent],
-        help="Apply LLM-reviewed cluster labels/links and re-export data/ snapshots.",
+        help="Apply reviewed cluster labels/links and re-export data/ snapshots.",
     )
-    ac.add_argument("labels_json", help="Path to LLM-curated cluster labels JSON.")
+    ac.add_argument(
+        "labels_json",
+        nargs="?",
+        default=str(root / "data" / "curation" / "cluster_labels.json"),
+        help="Reviewed label file (default: data/curation/cluster_labels.json).",
+    )
+    ac.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Accept a label file that does not cover every cluster.",
+    )
+    ac.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate and apply in memory, report the counts, and leave data/ untouched.",
+    )
 
     bs = sub.add_parser(
         "build-site",
@@ -260,7 +477,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Build static GitHub Pages bundle with deterministic DuckDB data.json.",
     )
     bs.add_argument("--out", default=str(root / "_site"), help="Output directory for site bundle.")
-    bs.add_argument("--web-dir", default=str(root / "web"), help="Static frontend source directory.")
+    bs.add_argument(
+        "--web-dir", default=str(root / "web"), help="Static frontend source directory."
+    )
     bs.add_argument(
         "--fixtures",
         default=str(root / "benchmarks" / "fixtures.json"),
@@ -271,17 +490,62 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _emit(payload: Any, as_json: bool) -> None:
-    if as_json or isinstance(payload, dict):
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+def _read_query_text(args: argparse.Namespace) -> str:
+    """Return the snippet from exactly one explicit source; never read stdin implicitly."""
+    from_stdin = args.stdin == "-" or args.file == "-"
+    sources = [args.code is not None, args.file not in (None, "-"), from_stdin]
+    if sum(sources) != 1:
+        raise CliError(
+            "give exactly one of --code, --file or '-' (read stdin)",
+            code="usage",
+            exit_code=EXIT_USAGE,
+        )
+    if args.code is not None:
+        text = args.code
+    elif from_stdin:
+        text = sys.stdin.read()
     else:
-        print(payload)
+        path = Path(args.file)
+        if not path.is_file():
+            raise CliError(f"--file does not exist: {args.file}", code="file_not_found")
+        text = path.read_text(encoding="utf-8", errors="replace")
+    if not text.strip():
+        raise CliError("the query is empty", code="empty_query", exit_code=EXIT_USAGE)
+    return text
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def _rebuild_db_file(
+    out_db: str, *, force: bool, data_dir: Path, emb_dir: Path | None
+) -> dict[str, Any]:
+    out = Path(out_db)
+    if out.is_dir():
+        raise CliError(f"output path is a directory: {out}", code="invalid_output")
+    existed = out.exists()
+    if existed and not force:
+        raise CliError(f"{out} already exists; pass --force to replace it", code="output_exists")
+    if not Path(data_dir).is_dir():
+        raise CliError(f"--data-dir does not exist: {data_dir}", code="data_dir_not_found")
+    if not out.parent.is_dir():
+        raise CliError(f"output directory does not exist: {out.parent}", code="invalid_output")
+
+    # Build next to the target and rename, so a failed build never leaves a partial file
+    # and an existing database is replaced only by a complete one.
+    tmp = out.with_name(out.name + ".tmp")
+    stale = [tmp, tmp.with_name(tmp.name + ".wal")]
+    for path in stale:
+        path.unlink(missing_ok=True)
+    try:
+        conn = rebuild_db(tmp, data_dir=data_dir, embeddings_dir=emb_dir)
+        conn.close()
+        out.with_name(out.name + ".wal").unlink(missing_ok=True)
+        os.replace(tmp, out)
+    finally:
+        for path in stale:
+            path.unlink(missing_ok=True)
+    return {"status": "ok", "db": str(out), "replaced": existed}
+
+
+def _run(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     emb_dir = Path(args.embeddings_dir) if args.embeddings_dir else None
     lean_dir = Path(args.lean_dir)
@@ -289,57 +553,71 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "mcp":
         from invariant_miner.mcp_server import serve_stdio
 
+        if args.db and not Path(args.db).is_file():
+            raise CliError(f"--db file does not exist: {args.db}", code="db_not_found")
         serve_stdio(db_path=args.db, data_dir=data_dir, embeddings_dir=emb_dir, lean_dir=lean_dir)
         return 0
 
     if args.command == "rebuild-db":
-        conn = rebuild_db(args.out_db, data_dir=data_dir, embeddings_dir=emb_dir)
-        conn.close()
-        _emit({"status": "ok", "db": args.out_db}, args.json)
+        _emit(_rebuild_db_file(args.out_db, force=args.force, data_dir=data_dir, emb_dir=emb_dir))
         return 0
 
     if args.command == "export-snapshots":
+        if not Path(args.source_db).is_file():
+            raise CliError(f"source database does not exist: {args.source_db}", code="db_not_found")
         conn = duckdb.connect(args.source_db, read_only=True)
         try:
             outputs = export_snapshots(conn, data_dir=data_dir, embeddings_dir=emb_dir)
         finally:
             conn.close()
-        _emit({k: str(v) for k, v in outputs.items()}, args.json)
+        _emit({k: str(v) for k, v in outputs.items()})
+        return 0
+
+    if args.command == "query-by-code":
+        # Validate the query before paying for a database rebuild.
+        query_text = _read_query_text(args)
+
+    if args.command == "apply-cluster-labels":
+        if not Path(args.labels_json).is_file():
+            raise CliError(f"labels file does not exist: {args.labels_json}", code="file_not_found")
+        # Apply on a writable in-memory database built from data/, then export back to data/.
+        rw_conn = _open_db(db_path=None, data_dir=data_dir, embeddings_dir=emb_dir)
+        try:
+            stats = apply_cluster_labels(
+                rw_conn, args.labels_json, require_full_coverage=not args.allow_partial
+            )
+            if not args.dry_run:
+                export_snapshots(rw_conn, data_dir=data_dir)
+        finally:
+            rw_conn.close()
+        _emit({"status": "validated" if args.dry_run else "applied", **stats})
         return 0
 
     conn = _open_db(db_path=args.db, data_dir=data_dir, embeddings_dir=emb_dir)
     try:
         if args.command == "query-by-code":
-            if args.file:
-                text = Path(args.file).read_text(encoding="utf-8")
-            elif args.code is not None:
-                text = args.code
-            elif not sys.stdin.isatty():
-                text = sys.stdin.read()
-            else:
-                parser.error("Provide --code, --file, or stdin for query-by-code")
-            signals = extract_code_signals(text)
-            hits = hybrid_query(
-                conn,
-                text,
-                domain=args.domain,
-                structural_pattern=args.pattern,
-                include_unmapped_clusters=not args.no_clusters,
-                limit=args.limit,
+            _emit(
+                query_by_code_payload(
+                    conn,
+                    query_text,
+                    domain=args.domain,
+                    structural_pattern=args.pattern,
+                    include_clusters=not args.no_clusters,
+                    limit=args.limit,
+                )
             )
-            _emit({"signals": signals, "results": hits}, args.json)
             return 0
 
         if args.command == "lookup-domain":
-            _emit(_lookup_domain(conn, args.domain), args.json)
+            _emit(_lookup_domain(conn, args.domain))
             return 0
 
         if args.command == "get-lean-template":
-            _emit(_get_lean_template(conn, args.target, lean_dir), args.json)
+            _emit(_get_lean_template(conn, args.target, lean_dir))
             return 0
 
         if args.command == "list-exceptions":
-            _emit(_list_exceptions(conn, domain=args.domain, pattern=args.pattern), args.json)
+            _emit(_list_exceptions(conn, domain=args.domain, pattern=args.pattern))
             return 0
 
         if args.command == "export-catalog":
@@ -347,38 +625,36 @@ def main(argv: list[str] | None = None) -> int:
             if args.check:
                 diffs = verify_catalog_up_to_date(conn, cat_dir)
                 if diffs:
-                    _emit({"status": "out_of_date", "diffs": diffs}, args.json)
+                    _emit({"status": "out_of_date", "diffs": diffs})
                     return 1
-                _emit({"status": "ok", "diffs": []}, args.json)
+                _emit({"status": "ok", "diffs": []})
                 return 0
             summary = export_catalog_clean(conn, cat_dir)
-            _emit({"status": "exported", **summary}, args.json)
+            _emit({"status": "exported", **summary})
             return 0
 
         if args.command == "check-lean":
             uncovered = check_canonical_coverage(conn)
-            count = generate_bindings_check(conn, args.out)
-            if uncovered:
-                _emit({"status": "missing_bindings", "uncovered": uncovered, "checked": count}, args.json)
+            without_theorem = check_theorem_coverage(conn)
+            count = generate_bindings_check(
+                conn, args.out, elaborate_sketches=not args.no_elaborate_sketches
+            )
+            if uncovered or without_theorem:
+                _emit(
+                    {
+                        "status": "missing_bindings",
+                        "uncovered": uncovered,
+                        "without_theorem": without_theorem,
+                        "checked": count,
+                    }
+                )
                 return 1
-            _emit({"status": "ok", "checked": count, "out": args.out}, args.json)
+            _emit({"status": "ok", "checked": count, "out": args.out})
             return 0
 
         if args.command == "dump-clusters":
             count = dump_clusters_for_review(conn, args.out, max_samples=args.max_samples)
-            _emit({"status": "dumped", "clusters": count, "out": args.out}, args.json)
-            return 0
-
-        if args.command == "apply-cluster-labels":
-            conn.close()
-            # Open writable in-memory DB from data/, apply labels, and export back to data/
-            rw_conn = rebuild_db(":memory:", data_dir=data_dir, embeddings_dir=emb_dir)
-            try:
-                stats = apply_cluster_labels(rw_conn, args.labels_json)
-                export_snapshots(rw_conn, data_dir=data_dir)
-            finally:
-                rw_conn.close()
-            _emit({"status": "applied", **stats}, args.json)
+            _emit({"status": "dumped", "clusters": count, "out": args.out})
             return 0
 
         if args.command == "build-site":
@@ -390,14 +666,57 @@ def main(argv: list[str] | None = None) -> int:
                 data_dir=data_dir,
                 fixtures_path=args.fixtures,
             )
-            _emit({"status": "built", **stats}, args.json)
+            _emit({"status": "built", **stats})
             return 0
     finally:
         conn.close()
 
-    # Unreachable
-    init_db(":memory:").close()
-    return 0
+    raise CliError(f"unknown command: {args.command}", code="usage", exit_code=EXIT_USAGE)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint. Returns the process exit code; never lets a traceback escape."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # usage error (already reported as JSON) or --help
+        return exc.code if isinstance(exc.code, int) else EXIT_USAGE
+
+    try:
+        return _run(args)
+    except CliError as exc:
+        _emit_error(exc.code, exc.message, **exc.details)
+        return exc.exit_code
+    except BrokenPipeError:
+        # The reader went away (e.g. `| head`): stop quietly instead of dumping a traceback.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
+        return EXIT_FAILURE
+    except KeyboardInterrupt:
+        _emit_error("interrupted", "interrupted")
+        return 130
+    except Exception as exc:
+        if os.environ.get("INVARIANT_DB_DEBUG"):
+            raise
+        if isinstance(exc, FileNotFoundError):
+            code = "file_not_found"
+        elif isinstance(exc, json.JSONDecodeError):
+            code = "invalid_json"
+        elif isinstance(exc, duckdb.Error):
+            code = "database_error"
+        elif isinstance(exc, (ValueError, TypeError, KeyError)):
+            code = "invalid_input"
+        elif isinstance(exc, OSError):
+            code = "io_error"
+        else:
+            code = "internal_error"
+        message = str(exc) or type(exc).__name__
+        if isinstance(exc, KeyError):
+            message = f"missing key {exc}"
+        _emit_error(code, message, exception=type(exc).__name__)
+        return EXIT_FAILURE
 
 
 if __name__ == "__main__":

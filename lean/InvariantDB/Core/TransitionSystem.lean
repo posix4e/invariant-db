@@ -58,6 +58,65 @@ theorem isInvariant_of_strengthening {State : Type u} {Act : Type v}
     IsInvariant ts P :=
   fun s hreach => himpl s (hind.isInvariant s hreach)
 
+/-- `Execution ts s acts s'`: starting in `s`, the actions `acts` are accepted one after another
+and lead to `s'`. This is the trace-level view used to state properties of whole runs
+(for example "no message is accepted twice"). -/
+inductive Execution {State : Type u} {Act : Type v} (ts : TransitionSystem State Act) :
+    State → List Act → State → Prop
+  | nil (s : State) : Execution ts s [] s
+  | cons {a : Act} {s s' s'' : State} {acts : List Act} :
+      ts.step a s s' → Execution ts s' acts s'' → Execution ts s (a :: acts) s''
+
+/-- An execution can be extended by one more accepted step at its end. -/
+theorem Execution.snoc {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    {s s' s'' : State} {acts : List Act} {a : Act}
+    (h : Execution ts s acts s') (hstep : ts.step a s' s'') :
+    Execution ts s (acts ++ [a]) s'' := by
+  induction h with
+  | nil s => exact Execution.cons hstep (Execution.nil _)
+  | cons h₁ _ ih => exact Execution.cons h₁ (ih hstep)
+
+/-- Every state visited by an execution that starts in a reachable state is reachable. -/
+theorem Execution.reachable {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    {s s' : State} {acts : List Act}
+    (h : Execution ts s acts s') (hs : Reachable ts s) : Reachable ts s' := by
+  induction h with
+  | nil _ => exact hs
+  | cons hstep _ ih => exact ih (Reachable.step hs hstep)
+
+/-- A state is reachable exactly when some execution from an initial state ends in it. -/
+theorem reachable_iff_exists_execution {State : Type u} {Act : Type v}
+    {ts : TransitionSystem State Act} {s' : State} :
+    Reachable ts s' ↔ ∃ s acts, ts.init s ∧ Execution ts s acts s' := by
+  constructor
+  · intro h
+    induction h with
+    | init hs => exact ⟨_, [], hs, Execution.nil _⟩
+    | step _ hstep ih =>
+        obtain ⟨s₀, acts, h0, hexec⟩ := ih
+        exact ⟨s₀, acts ++ [_], h0, hexec.snoc hstep⟩
+  · rintro ⟨s, acts, h0, hexec⟩
+    exact hexec.reachable (Reachable.init h0)
+
+/-- Non-vacuity witness for a transition system: some reachable state has an enabled step that
+really changes the state. Worked examples prove this so that their invariants cannot hold merely
+because nothing is reachable or nothing ever happens. -/
+def NonVacuous {State : Type u} {Act : Type v} (ts : TransitionSystem State Act) : Prop :=
+  ∃ s a s', Reachable ts s ∧ ts.step a s s' ∧ s' ≠ s
+
+/-- Every reachable state descends from some initial state, so `init` is inhabited. -/
+theorem Reachable.exists_init {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    {s : State} (h : Reachable ts s) : ∃ s₀, ts.init s₀ := by
+  induction h with
+  | init hs => exact ⟨_, hs⟩
+  | step _ _ ih => exact ih
+
+/-- A non-vacuous system has at least one initial state. -/
+theorem NonVacuous.exists_init {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    (h : NonVacuous ts) : ∃ s₀, ts.init s₀ := by
+  obtain ⟨_, _, _, hreach, _, _⟩ := h
+  exact hreach.exists_init
+
 /-- Deterministic partial transition system returning `Option State`. -/
 structure FuncSystem (State : Type u) (Act : Type v) where
   /-- Predicate characterizing valid initial states. -/

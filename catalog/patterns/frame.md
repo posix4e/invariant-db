@@ -8,5 +8,5 @@
 
 | Invariant ID | Name | Domains | Empirical Support | Lean Symbols |
 | --- | --- | --- | ---: | --- |
-| `auth.tenant_isolation` | Multi-Tenant State Isolation | `auth` | 0 | `InvariantDB.Domains.Auth.Example.rbac_tenant_isolation`, `InvariantDB.Domains.Auth.TenantIsolation` |
-| `core.frame_isolation` | Footprint Frame Isolation | `ledger`, `auth` | 137 | `InvariantDB.Core.Patterns.Frame` |
+| `auth.tenant_isolation` | Multi-Tenant State Isolation | `auth` | 0 | `InvariantDB.Domains.Auth.Example.rbac_ceiling_unchanged`, `InvariantDB.Domains.Auth.Example.rbac_tenant_isolation`, `InvariantDB.Domains.Auth.Example.rbac_tenant_state_isolated`, `InvariantDB.Domains.Auth.TenantIsolation` |
+| `core.frame_isolation` | Footprint Frame Isolation | `ledger`, `auth` | 70 | `InvariantDB.Core.Patterns.Example.lease_frame`, `InvariantDB.Core.Patterns.Frame`, `InvariantDB.Core.Patterns.NonNegative.isInductive_of_frame` |

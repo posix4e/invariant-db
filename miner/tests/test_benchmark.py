@@ -1,22 +1,191 @@
-"""Tests for recall benchmark evaluation harness."""
+"""Tests for the retrieval benchmark harness, its fixtures and the generated RESULTS.md."""
 
+import json
+import re
 from pathlib import Path
 
-from benchmarks.eval_recall import evaluate
+import pytest
+from benchmarks.eval_recall import (
+    CALIBRATION_MAX_FPR,
+    METHODS,
+    evaluate,
+    render_results_markdown,
+)
+
+from invariant_miner.query import CONFIDENCE_THRESHOLD
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = REPO_ROOT / "benchmarks" / "fixtures.json"
+RESULTS = REPO_ROOT / "benchmarks" / "RESULTS.md"
 
 
-def test_recall_benchmark_runs_and_beats_baseline() -> None:
-    """Offline and full hybrid retrieval significantly outperform the naive keyword baseline."""
-    report = evaluate(
-        data_dir=REPO_ROOT / "data",
-        fixtures_path=REPO_ROOT / "benchmarks" / "fixtures.json",
+@pytest.fixture(scope="module")
+def report() -> dict:
+    return evaluate(data_dir=REPO_ROOT / "data", fixtures_path=FIXTURES, per_fixture=True)
+
+
+@pytest.fixture(scope="module")
+def fixtures() -> list[dict]:
+    return json.loads(FIXTURES.read_text(encoding="utf-8"))
+
+
+def _canonical_ids() -> set[str]:
+    path = REPO_ROOT / "data" / "canonical" / "canonical_invariants.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {json.loads(line)["invariant_id"] for line in lines if line.strip()}
+
+
+def test_fixture_file_has_the_three_splits_with_enough_coverage(fixtures) -> None:
+    ids = [fx["id"] for fx in fixtures]
+    assert len(ids) == len(set(ids))
+    by_split: dict[str, list[dict]] = {}
+    for fx in fixtures:
+        assert fx["split"] in {"lexical", "paraphrase", "negative"}, fx["id"]
+        assert fx["source"] in {"maintainer", "auditor", "independent"}, fx["id"]
+        assert fx["code"].strip()
+        by_split.setdefault(fx["split"], []).append(fx)
+
+    canonical = _canonical_ids()
+    for fx in by_split["lexical"] + by_split["paraphrase"]:
+        assert fx["expected_invariants"], fx["id"]
+        assert set(fx["expected_invariants"]) <= canonical, fx["id"]
+    assert all(fx["expected_invariants"] == [] for fx in by_split["negative"])
+
+    # The original fixtures are kept, unchanged in number, as the lexical split.
+    assert len(by_split["lexical"]) == 18
+    assert all(fx["id"].startswith("bench-") for fx in by_split["lexical"])
+    assert len(by_split["paraphrase"]) >= 60
+    assert len(by_split["negative"]) >= 20
+
+    per_invariant = dict.fromkeys(canonical, 0)
+    for fx in by_split["paraphrase"]:
+        for inv in fx["expected_invariants"]:
+            per_invariant[inv] += 1
+    assert min(per_invariant.values()) >= 3, per_invariant
+    assert any(len(fx["expected_invariants"]) > 1 for fx in by_split["paraphrase"])
+    # Some positives and negatives were never seen while the ranker was built.
+    assert sum(fx["source"] == "independent" for fx in by_split["paraphrase"]) >= 40
+    assert sum(fx["source"] == "independent" for fx in by_split["negative"]) >= 20
+
+
+def test_report_structure(report) -> None:
+    assert set(report["splits"]) == {"lexical", "paraphrase", "negative"}
+    assert report["num_tasks"] == sum(s["num_tasks"] for s in report["splits"].values())
+    assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
+    for split in ("lexical", "paraphrase"):
+        entry = report["splits"][split]
+        assert set(entry["methods"]) == set(METHODS)
+        for metrics in entry["methods"].values():
+            assert 0.0 <= metrics["recall@1"] <= metrics["recall@3"] <= metrics["recall@5"] <= 1.0
+            lo, hi = metrics["recall@1_ci95"]
+            assert lo <= metrics["recall@1"] <= hi
+    # Every fixture reports its share of query tokens found in the expected card.
+    assert len(report["fixtures"]) == report["num_tasks"]
+    assert all(0.0 <= fx["token_share"] <= 1.0 for fx in report["fixtures"])
+
+
+def test_paraphrase_split_really_avoids_the_card_vocabulary(report) -> None:
+    lexical = report["splits"]["lexical"]["token_share"]["mean"]
+    paraphrase = report["splits"]["paraphrase"]["token_share"]["mean"]
+    assert paraphrase <= 0.15
+    assert paraphrase < lexical / 2
+
+
+def test_baseline_is_fair_and_lexical_split_is_saturated_for_it_too(report) -> None:
+    """The baseline sees the same card text and tokens, so on leaky fixtures it also does well."""
+    lexical = report["splits"]["lexical"]["methods"]
+    paraphrase = report["splits"]["paraphrase"]["methods"]
+    assert lexical["keyword_baseline"]["recall@3"] >= 0.8
+    assert paraphrase["keyword_baseline"]["recall@1"] < lexical["keyword_baseline"]["recall@1"]
+
+
+def test_recall_regression_floors(report) -> None:
+    """Regression floors, not targets.
+
+    Each floor sits a little below the value measured when it was written (in brackets), to
+    leave room for edits to the canonical cards. A drop below a floor means retrieval got
+    worse; do not lower a floor to make this pass without understanding why.
+    """
+    lexical = report["splits"]["lexical"]["methods"]["hybrid"]
+    assert lexical["recall@1"] >= 0.83  # [0.944]
+    assert lexical["recall@3"] >= 0.94  # [1.000]
+
+    paraphrase = report["splits"]["paraphrase"]["methods"]
+    assert paraphrase["hybrid"]["recall@1"] >= 0.60  # [0.681]
+    assert paraphrase["hybrid"]["recall@3"] >= 0.80  # [0.875]
+    assert paraphrase["hybrid"]["recall@5"] >= 0.85  # [0.917]
+    assert paraphrase["hybrid"]["mrr"] >= 0.70  # [0.780]
+
+    # The fixtures nobody saw while the lexicon was written are the honest part of that.
+    independent = report["splits"]["paraphrase"]["by_source"]["independent"]["methods"]["hybrid"]
+    assert independent["recall@1"] >= 0.52  # [0.604]
+    assert independent["recall@3"] >= 0.77  # [0.854]
+
+    # The lexicon is what buys paraphrase recall; if this stops holding, it is dead weight.
+    assert paraphrase["hybrid"]["recall@3"] >= paraphrase["bm25"]["recall@3"] + 0.2
+    assert paraphrase["bm25"]["recall@3"] >= paraphrase["keyword_baseline"]["recall@3"]
+
+
+def test_negative_split_false_positive_rate_stays_bounded(report) -> None:
+    """At most 10% of negatives may get a confident canonical hit (measured: 0.05).
+
+    The calibration rule targets `CALIBRATION_MAX_FPR`; the bound here is twice that.
+    """
+    negative = report["splits"]["negative"]
+    canonical = negative["methods"]["hybrid"]
+    assert canonical["num_tasks"] >= 20
+    assert canonical["false_positive_rate"] <= 2 * CALIBRATION_MAX_FPR
+
+    abstention = report["abstention"]["paraphrase_vs_negative"]["hybrid"]
+    assert abstention["recall"] >= 1 - 2 * CALIBRATION_MAX_FPR
+    assert 0.0 <= abstention["precision"] <= 1.0
+    # The threshold must not buy its low false-positive rate by abstaining on everything.
+    assert report["splits"]["paraphrase"]["methods"]["hybrid"]["answered"] >= 0.45  # [0.569]
+    assert report["splits"]["lexical"]["methods"]["hybrid"]["answered"] >= 0.9  # [1.000]
+
+    calibration = report["calibration"]
+    assert calibration["threshold_in_use"] == CONFIDENCE_THRESHOLD
+    assert calibration["negatives"] == canonical["num_tasks"]
+    # The compiled threshold may be stricter than the rule suggests, never much looser.
+    assert CONFIDENCE_THRESHOLD >= calibration["suggested_threshold"] - 0.05
+
+
+def test_lsa_mode_is_described_as_what_it_is(report) -> None:
+    lsa = report["lsa"]
+    assert lsa["fit_on_cards"] == report["corpus"]["canonical_cards"]
+    assert lsa["effective_dim"] <= lsa["fit_on_cards"] - 1
+    assert lsa["effective_dim"] < lsa["padded_dim"]
+    assert "128" not in METHODS["hybrid_lsa"]
+    assert "full_hybrid" not in METHODS
+
+
+def test_results_md_is_generated_and_states_its_limits(report) -> None:
+    text = RESULTS.read_text(encoding="utf-8")
+    assert "Generated by `python benchmarks/eval_recall.py --write-results`" in text
+    flat = " ".join(text.split())
+    assert "None of them is blind-labelled" in flat
+    assert "The sets are **small**" in flat
+    assert "shares vocabulary with the cards" in flat
+    assert "LSA-128" not in text and "held-out tasks" not in text
+    for heading in ("`lexical` split", "`paraphrase` split", "`negative` split"):
+        assert heading in text
+
+    # The committed file must be the renderer's output. Numbers move with the data, so the
+    # comparison masks them; `eval_recall.py --check-results` does the exact comparison.
+    def skeleton(markdown: str) -> str:
+        return re.sub(r"\d+(?:\.\d+)?", "N", markdown)
+
+    assert skeleton(text) == skeleton(render_results_markdown(report))
+
+
+def test_check_results_flag_detects_a_stale_file(tmp_path: Path) -> None:
+    from benchmarks.eval_recall import main
+
+    stale = tmp_path / "RESULTS.md"
+    stale.write_text("# hand edited\n", encoding="utf-8")
+    assert main(["--results", str(stale), "--check-results"]) == 1
+    assert main(["--results", str(stale), "--write-results"]) == 0
+    assert main(["--results", str(stale), "--check-results"]) == 0
+    assert stale.read_text(encoding="utf-8").startswith(
+        "# Invariant-suggestion retrieval benchmark"
     )
-    assert report["num_tasks"] == 18
-    kw = report["methods"]["keyword_baseline"]
-    off = report["methods"]["offline_hybrid"]
-    full = report["methods"]["full_hybrid"]
-    assert off["recall@3"] >= kw["recall@3"]
-    assert full["recall@3"] >= 0.8
-    assert full["mrr"] >= kw["mrr"]

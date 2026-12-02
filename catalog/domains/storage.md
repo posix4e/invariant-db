@@ -6,10 +6,10 @@
 ## Idempotent Retry Handling (`core.idempotent_action`)
 
 - **Structural Pattern**: [`Idempotent`](../patterns/idempotent.md)
-- **Empirical Predicate Support**: 76
+- **Empirical Predicate Support**: 0
 - **Summary**: Repeating an action or webhook retry produces no further state change.
-- **Formal Sketch**: `Idempotent ts action`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Workflow.Example.order_pay_idempotent`
+- **Formal Sketch**: `∀ a, Idempotent (Example.orderSystem).toTransitionSystem a`
+- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Idempotent`, `InvariantDB.Domains.Ledger.Example.double_entry_idempotent_tx`, `InvariantDB.Domains.Ledger.Example.double_entry_transfer_idempotent`, `InvariantDB.Domains.Ledger.IdempotentTxSpec`, `InvariantDB.Domains.Workflow.Example.order_all_idempotent`, `InvariantDB.Domains.Workflow.Example.order_pay_idempotent`
 
 ### When to Use (Trigger Signals)
 - [ ] `idempotency`
@@ -26,19 +26,13 @@
 - deduplication set of processed keys
 - no-op on already-applied key
 
-### Empirical GitHub Evidence
-
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[1].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L6134)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[2].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L265)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[0].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L232)
-
 ## Codec Round-Trip & Append-Only Log Monotonicity (`storage.codec_roundtrip_and_wal`)
 
 - **Structural Pattern**: [`RoundTrip`](../patterns/roundtrip.md)
-- **Empirical Predicate Support**: 115
-- **Summary**: Serialization round-trips losslessly while append-only WAL logs never shrink.
-- **Formal Sketch**: `CodecSpec encode decode`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.CodecSpec`, `InvariantDB.Domains.Storage.Example.frame_codec_roundtrip`
+- **Empirical Predicate Support**: 0
+- **Summary**: Serialization round-trips losslessly through a decoder that rejects malformed input, and an append-only WAL only grows: each step keeps the old log as a prefix.
+- **Formal Sketch**: `CodecSpec Example.encodeFrame Example.decodeFrame ∧ AppendOnlyLogSpec (Example.walSystem).toTransitionSystem (fun s => s.entries)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.AppendOnlyLogSpec`, `InvariantDB.Domains.Storage.AppendOnlyLogSpec.length_monotonic`, `InvariantDB.Domains.Storage.CodecSpec`, `InvariantDB.Domains.Storage.Example.frame_codec_roundtrip`, `InvariantDB.Domains.Storage.Example.frame_decode_canonical`, `InvariantDB.Domains.Storage.Example.frame_decode_rejects_malformed`, `InvariantDB.Domains.Storage.Example.frame_encode_injective`, `InvariantDB.Domains.Storage.Example.wal_append_only`, `InvariantDB.Domains.Storage.Example.wal_length_monotonic`, `InvariantDB.Domains.Storage.Example.wal_nonvacuous`
 
 ### When to Use (Trigger Signals)
 - [ ] `encode`
@@ -54,23 +48,17 @@
 - lossy canonicalization or deprecated wire versions
 
 ### Inductive Helpers
-- bijective field tags
+- magic-number and length-prefix checks in the decoder
 - versioned framing header
-- append-only log length monotonicity
-
-### Empirical GitHub Evidence
-
-- **Lean** (`formal_spec`, `Apache-2.0`): `theorem liftOfRightInverse_comp (hf : Function.RightInverse f_inv f)` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Subgroup/Basic.lean#L972)
-- **Lean** (`formal_spec`, `Apache-2.0`): `theorem eq_liftOfRightInverse (hf : Function.RightInverse f_inv f) (g : G₁ →* G₃)` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Subgroup/Basic.lean#L977)
-- **Lean** (`formal_spec`, `Apache-2.0`): `theorem leftInverse_mul_right_inv_mul (c : G) :` — [source](https://github.com/leanprover-community/mathlib4/blob/4f828cb8651766eb161501a0d13f82583e344d3e/Mathlib/Algebra/Group/Basic.lean#L788)
+- old log is a prefix of the new log, hence log length monotonicity
 
 ## Secondary-Index Referential Integrity (`storage.secondary_index_referential`)
 
 - **Structural Pattern**: [`Referential`](../patterns/referential.md)
-- **Empirical Predicate Support**: 246
+- **Empirical Predicate Support**: 46
 - **Summary**: Every secondary-index entry references an existing primary record and clean caches match backing storage.
-- **Formal Sketch**: `IsInvariant ts (SecondaryIndexSpec indexedKeys primaryKeys)`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.Example.indexed_store_referential`, `InvariantDB.Domains.Storage.SecondaryIndexSpec`
+- **Formal Sketch**: `IsInvariant (Example.storeSystem).toTransitionSystem (SecondaryIndexSpec Example.storeIndexedKeys Example.storePrimaryKeys) ∧ IsInvariant (Example.cacheSystem).toTransitionSystem (CacheCoherenceSpec (fun s => s.cache) (fun s => s.backing) (fun s => {k | s.dirty k = true}))`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Storage.CacheCoherenceSpec`, `InvariantDB.Domains.Storage.Example.cache_coherent`, `InvariantDB.Domains.Storage.Example.cache_nonvacuous`, `InvariantDB.Domains.Storage.Example.cache_rejects_dirty_evict`, `InvariantDB.Domains.Storage.Example.cache_write_flush_reachable`, `InvariantDB.Domains.Storage.Example.indexed_store_referential`, `InvariantDB.Domains.Storage.Example.indexed_store_secondary_index`, `InvariantDB.Domains.Storage.Example.store_nonvacuous`, `InvariantDB.Domains.Storage.SecondaryIndexSpec`
 
 ### When to Use (Trigger Signals)
 - [ ] `index`
@@ -88,10 +76,12 @@
 ### Inductive Helpers
 - delete removes secondary index entries pointing to k
 - put updates primary and secondary atomically
+- flush writes the cached value back before clearing the dirty flag
+- evict is rejected for dirty keys
 
 ### Empirical GitHub Evidence
 
-- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY (client_id, nid) REFERENCES hydra_client (id` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/internal/testhelpers/sql_schemas/sqlite3_dump.sql#L142)
-- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY (client_id, nid) REFERENCES hydra_client (id` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/internal/testhelpers/sql_schemas/sqlite3_dump.sql#L246)
-- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY (client_id, nid) REFERENCES public.hydra_client(id` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/internal/testhelpers/sql_schemas/cockroach_dump.sql#L348)
+- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY (challenge_id) REFERENCES hydra_oauth2_flow(consent_challenge_id) ON DELETE CASCADE` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/persistence/sql/migrations/20211019000001000002_merge_authentication_request_tables.postgres.up.sql#L17)
+- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY (challenge_id) REFERENCES hydra_oauth2_flow (consent_challenge_id) ON DELETE CASCADE` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/persistence/sql/migrations/20241609000001000000_device_flow.autocommit.up.sql#L23)
+- **SQL** (`sql_constraint`, `Apache-2.0`): `FOREIGN KEY ('login_session_id') REFERENCES 'hydra_oauth2_authentication_session' ('id') ON DELETE CASCADE` — [source](https://github.com/ory/hydra/blob/4174065ffb052799890f7480f5360a877a67ffc1/persistence/sql/migrations/20211019000001000000_merge_authentication_request_tables.mysql.up.sql#L52)
 

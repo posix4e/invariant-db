@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -24,6 +27,7 @@ PERMISSIVE_LICENSES = frozenset(
         "Zlib",
         "MIT-0",
         "BSL-1.0",
+        "PostgreSQL",
     }
 )
 
@@ -70,8 +74,9 @@ class RepoTarget:
         return f"https://github.com/{self.full_name}"
 
 
-# Curated stratified seed corpus across Rust, TypeScript, Go, Python, Solidity,
-# SQL, Java, TLA+, Dafny, Verus, and Lean — balancing domains and source kinds.
+# Curated seed list (hand-picked, not a statistical sample) spanning the v1 domains.
+# The corpus that is actually mined, with pinned commits and path exclusions, is
+# `data/corpus_manifest.json`; this tuple only seeds new manifests.
 STRATIFIED_SEED_TARGETS: tuple[RepoTarget, ...] = (
     # Ledgers, Solidity, Rust & Financial systems
     RepoTarget("OpenZeppelin/openzeppelin-contracts", "ledger", "Solidity"),
@@ -245,3 +250,128 @@ def upsert_repo(conn: duckdb.DuckDBPyConnection, repo: dict[str, Any]) -> None:
             repo.get("domain_hint"),
         ],
     )
+
+
+_LICENSE_FILENAMES = (
+    "LICENSE",
+    "LICENSE.md",
+    "LICENSE.txt",
+    "LICENCE",
+    "LICENCE.md",
+    "COPYING",
+    "COPYING.md",
+    "COPYRIGHT",
+)
+_LICENSE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("BUSL-1.1", ("business source license",)),
+    ("AGPL-3.0", ("gnu affero general public license",)),
+    ("LGPL-3.0", ("gnu lesser general public license",)),
+    ("GPL-3.0", ("gnu general public license", "version 3")),
+    ("GPL-2.0", ("gnu general public license", "version 2")),
+    ("MPL-2.0", ("mozilla public license", "2.0")),
+    ("Apache-2.0", ("apache license", "version 2.0")),
+    ("PostgreSQL", ("postgresql",)),
+    ("Unlicense", ("this is free and unencumbered software",)),
+    ("ISC", ("isc license",)),
+    ("BSD-3-Clause", ("redistribution and use in source and binary forms", "neither the name")),
+    ("BSD-2-Clause", ("redistribution and use in source and binary forms",)),
+    ("MIT", ("permission is hereby granted, free of charge",)),
+)
+_RESTRICTIVE_MARKERS = (
+    "business source license",
+    "commons clause",
+    "server side public license",
+    "elastic license",
+    "functional source license",
+)
+
+
+def classify_license_text(text: str) -> str | None:
+    """Classify license text into an SPDX id, or None when unrecognised.
+
+    The license whose name appears *first* in the text wins, because long licenses name other
+    licenses in their body (MPL-2.0 lists the GPL family as secondary licenses; BUSL names its
+    change license).
+    """
+    norm = re.sub(r"\s+", " ", text.lower())
+    best: tuple[int, int, int, str] | None = None
+    for spdx, needles in _LICENSE_RULES:
+        positions = [norm.find(n) for n in needles]
+        if min(positions) < 0:
+            continue
+        # earliest mention wins; on a tie the more specific rule (more needles) wins
+        candidate = (positions[0], -len(needles), positions[-1], spdx)
+        if best is None or candidate[:3] < best[:3]:
+            best = candidate
+    if best is None:
+        return None
+    spdx = best[3]
+    if is_permissive_license(spdx) and any(m in norm for m in _RESTRICTIVE_MARKERS):
+        return None
+    return spdx
+
+
+def detect_license_from_tree(repo_dir: str | Path) -> str | None:
+    """Best-effort SPDX id from a checkout's top-level license file.
+
+    Used only when the hosting API reports no machine-readable license. The result is
+    deliberately conservative: text that mentions a source-available license is never
+    classified as permissive, and anything unrecognised stays unknown (`None`).
+    """
+    root = Path(repo_dir)
+    for name in _LICENSE_FILENAMES:
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")[:20_000]
+        except OSError:
+            continue
+        return classify_license_text(text)
+    return None
+
+
+@dataclass(frozen=True)
+class CorpusEntry:
+    """One repository of the mined corpus, pinned to a commit."""
+
+    repo: str  # "owner/name"
+    domain_hint: str
+    commit: str | None = None
+    exclude: tuple[str, ...] = ()
+    skip: str | None = None  # reason this repository is not mined
+    note: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    @property
+    def repo_id(self) -> str:
+        """Primary key used in the `repos` table."""
+        return f"gh:{self.repo}"
+
+    @property
+    def url(self) -> str:
+        """Canonical GitHub repository URL."""
+        return f"https://github.com/{self.repo}"
+
+    @property
+    def slug(self) -> str:
+        """Directory name used for a local clone."""
+        return self.repo.replace("/", "__")
+
+
+def load_corpus_manifest(path: str | Path) -> tuple[dict[str, Any], list[CorpusEntry]]:
+    """Load `data/corpus_manifest.json` and return (settings, entries)."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    entries = [
+        CorpusEntry(
+            repo=item["repo"],
+            domain_hint=item.get("domain_hint", "general"),
+            commit=item.get("commit"),
+            exclude=tuple(item.get("exclude", ())),
+            skip=item.get("skip"),
+            note=item.get("note"),
+        )
+        for item in payload.get("repos", [])
+    ]
+    settings = {k: v for k, v in payload.items() if k != "repos"}
+    return settings, entries

@@ -1,100 +1,146 @@
-"""Bug-fix diff miner extracting newly introduced guards and constraints."""
+"""Bug-fix commit miner: guards that a fix commit introduced into an existing file.
+
+For each candidate fix commit the miner extracts predicates from the file *after* the commit
+and keeps only those that (a) sit on lines the commit added and (b) did not exist in the file
+*before* the commit. Commits at the boundary of a shallow clone are skipped, because git
+reports their whole tree as added.
+"""
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
 from invariant_miner.extractors import (
     EXT_LANGUAGE,
     extract_predicates_from_text,
-    is_boilerplate_predicate,
+    is_excluded_path,
     is_unit_test_path,
 )
 from invariant_miner.models import MinedPredicate
 
+_FIX_SUBJECT = re.compile(
+    r"\b(?:fix(?:es|ed)?|bug|overflow|underflow|reentranc\w*|vulnerab\w*|exploit|cve-\d+"
+    r"|off[- ]by[- ]one|missing (?:check|validation|guard|bounds)|sanity check|bounds? check"
+    r"|prevent|guard against|validate)\b",
+    re.IGNORECASE,
+)
+_NOT_A_FIX = re.compile(
+    r"\bfix(?:es|ed)?\s+(?:a\s+|the\s+|some\s+)?(?:typos?|lints?|clippy|fmt|format\w*|ci|docs?"
+    r"|comments?|tests?|flak\w*|warnings?|build|deps?|dependenc\w*|readme|changelog|nits?|style"
+    r"|spelling|links?)\b",
+    re.IGNORECASE,
+)
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+MAX_DIFF_BYTES = 400_000
+MAX_FILES_PER_COMMIT = 30
 
-def extract_guards_from_diff(
-    diff_text: str,
+
+def is_fix_subject(subject: str) -> bool:
+    """True when a commit subject reads like a behavioural bug fix."""
+    return bool(_FIX_SUBJECT.search(subject)) and not _NOT_A_FIX.search(subject)
+
+
+def added_line_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:
+    """Map each modified file in a unified diff to the (first, last) line ranges it added.
+
+    Newly created and deleted files are ignored: only edits to pre-existing files count as a
+    fix introducing a guard.
+    """
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    current: str | None = None
+    old_path: str | None = None
+    for line in diff_text.splitlines():
+        if line.startswith("--- "):
+            old_path = line[4:].strip()
+            continue
+        if line.startswith("+++ "):
+            new_path = line[4:].strip()
+            if old_path == "/dev/null" or new_path == "/dev/null" or not new_path.startswith("b/"):
+                current = None
+            else:
+                current = new_path[2:]
+            continue
+        if current is None:
+            continue
+        m = _HUNK_RE.match(line)
+        if m:
+            start = int(m.group(1))
+            count = int(m.group(2)) if m.group(2) is not None else 1
+            if count > 0:
+                ranges.setdefault(current, []).append((start, start + count - 1))
+    return ranges
+
+
+def new_guards_between(
+    old_text: str,
+    new_text: str,
+    added: list[tuple[int, int]],
     *,
     repo_id: str,
-    commit_sha: str | None = None,
+    rel_path: str,
+    commit_sha: str | None,
     is_permissive: bool = True,
 ) -> list[MinedPredicate]:
-    """Parse a unified git diff and extract newly added guard/constraint predicates."""
-    current_file: str | None = None
-    removed_lines: set[str] = set()
-    added_by_file: dict[str, list[tuple[int, str]]] = {}
-    new_line_no = 0
-
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current_file = line[6:].strip()
-            removed_lines.clear()
-            continue
-        if line.startswith("--- "):
-            continue
-        if line.startswith("@@ "):
-            # Parse +start[,count] from hunk header
-            try:
-                plus_part = line.split("+", 1)[1].split(" ", 1)[0]
-                new_line_no = int(plus_part.split(",", 1)[0])
-            except (IndexError, ValueError):
-                new_line_no = 1
-            continue
-        if current_file is None:
-            continue
-        if line.startswith("-") and not line.startswith("---"):
-            removed_lines.add(line[1:].strip())
-            continue
-        if line.startswith("+") and not line.startswith("+++"):
-            added = line[1:]
-            stripped = added.strip()
-            # Ignore lines that were merely moved/reformatted with identical content
-            if stripped and stripped not in removed_lines:
-                added_by_file.setdefault(current_file, []).append((new_line_no, added))
-            new_line_no += 1
-            continue
-        if not line.startswith("\\"):
-            new_line_no += 1
-
-    results: list[MinedPredicate] = []
-    seen_ids: set[str] = set()
-    for rel_path, numbered_lines in added_by_file.items():
-        if is_unit_test_path(rel_path):
-            continue
-        ext = Path(rel_path).suffix.lower()
-        lang = EXT_LANGUAGE.get(ext)
-        if lang is None:
-            continue
-
-        synthetic_text = "\n".join(text for _, text in numbered_lines)
-        preds = extract_predicates_from_text(
-            synthetic_text,
-            repo_id=repo_id,
-            rel_path=rel_path,
-            commit_sha=commit_sha,
-            is_permissive=is_permissive,
-            language=lang,
+    """Predicates present after a change, on added lines, and absent before it."""
+    before = {
+        p.normalized_expr
+        for p in extract_predicates_from_text(
+            old_text, repo_id=repo_id, rel_path=rel_path, is_permissive=True
         )
-        for pred in preds:
-            idx = (pred.line_start or 1) - 1
-            actual_line = numbered_lines[idx][0] if 0 <= idx < len(numbered_lines) else pred.line_start
-            expr_for_check = pred.raw_expression or pred.normalized_expr or ""
-            if is_boilerplate_predicate(expr_for_check):
-                continue
-            updated = pred.model_copy(
-                update={
-                    "source_kind": "bugfix_diff",
-                    "line_start": actual_line,
-                    "line_end": actual_line,
-                }
-            )
-            if updated.predicate_id not in seen_ids:
-                seen_ids.add(updated.predicate_id)
-                results.append(updated)
+    }
+    out: list[MinedPredicate] = []
+    for pred in extract_predicates_from_text(
+        new_text, repo_id=repo_id, rel_path=rel_path, commit_sha=commit_sha, is_permissive=True
+    ):
+        if pred.normalized_expr in before:
+            continue
+        first, last = pred.line_start or 0, pred.line_end or pred.line_start or 0
+        if not any(a <= last and first <= b for a, b in added):
+            continue
+        out.append(pred)
+    if is_permissive:
+        return [p.model_copy(update={"source_kind": "bugfix_diff"}) for p in out]
+    # Re-extract in stripped form so no verbatim text is ever attached to the record.
+    keep = {p.predicate_id for p in out}
+    stripped = extract_predicates_from_text(
+        new_text, repo_id=repo_id, rel_path=rel_path, commit_sha=commit_sha, is_permissive=False
+    )
+    return [
+        p.model_copy(update={"source_kind": "bugfix_diff"})
+        for p in stripped
+        if p.predicate_id in keep
+    ]
 
-    return results
+
+def _git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _shallow_boundary(repo_dir: str | Path) -> set[str]:
+    git_dir = _git(repo_dir, "rev-parse", "--git-dir")
+    if not git_dir:
+        return set()
+    path = Path(git_dir.strip())
+    if not path.is_absolute():
+        path = Path(repo_dir) / path
+    shallow = path / "shallow"
+    if not shallow.is_file():
+        return set()
+    return {line.strip() for line in shallow.read_text().splitlines() if line.strip()}
 
 
 def mine_git_repo_bugfix_diffs(
@@ -102,57 +148,48 @@ def mine_git_repo_bugfix_diffs(
     *,
     repo_id: str,
     is_permissive: bool = True,
-    max_commits: int = 30,
+    max_commits: int = 40,
+    exclude: tuple[str, ...] = (),
 ) -> list[MinedPredicate]:
-    """Scan recent bug-fix commits in a cloned git repository for newly added guards."""
-    try:
-        log_proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_dir),
-                "log",
-                f"-n{max_commits}",
-                "--grep=fix\\|bug\\|guard\\|check\\|overflow\\|prevent\\|assert\\|invariant",
-                "-i",
-                "--format=%H",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-    except subprocess.TimeoutExpired:
+    """Scan fix commits reachable in a (possibly shallow) clone for newly introduced guards."""
+    log = _git(repo_dir, "log", "-n", "400", "--no-merges", "--format=%H%x09%s")
+    if not log:
         return []
-    if log_proc.returncode != 0:
-        return []
+    boundary = _shallow_boundary(repo_dir)
+    shas: list[str] = []
+    for line in log.splitlines():
+        sha, _, subject = line.partition("\t")
+        if sha in boundary or not is_fix_subject(subject):
+            continue
+        shas.append(sha)
+        if len(shas) >= max_commits:
+            break
 
-    shas = [line.strip() for line in log_proc.stdout.splitlines() if line.strip()]
-    collected: list[MinedPredicate] = []
-    seen_ids: set[str] = set()
+    collected: dict[str, MinedPredicate] = {}
     for sha in shas:
-        try:
-            show_proc = subprocess.run(
-                ["git", "-C", str(repo_dir), "show", "--unified=0", "--format=", sha],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                timeout=20,
-            )
-        except subprocess.TimeoutExpired:
+        diff = _git(repo_dir, "show", "--unified=0", "--no-renames", "--format=", sha)
+        if diff is None or len(diff) > MAX_DIFF_BYTES:
             continue
-        if show_proc.returncode != 0 or len(show_proc.stdout) > 500_000:
+        ranges = added_line_ranges(diff)
+        if not ranges or len(ranges) > MAX_FILES_PER_COMMIT:
             continue
-        preds = extract_guards_from_diff(
-            show_proc.stdout,
-            repo_id=repo_id,
-            commit_sha=sha,
-            is_permissive=is_permissive,
-        )
-        for p in preds:
-            if p.predicate_id not in seen_ids:
-                seen_ids.add(p.predicate_id)
-                collected.append(p)
-    return collected
+        for rel_path, added in ranges.items():
+            if Path(rel_path).suffix.lower() not in EXT_LANGUAGE:
+                continue
+            if is_unit_test_path(rel_path) or is_excluded_path(rel_path, exclude):
+                continue
+            new_text = _git(repo_dir, "show", f"{sha}:{rel_path}")
+            old_text = _git(repo_dir, "show", f"{sha}^:{rel_path}")
+            if new_text is None or old_text is None:
+                continue
+            for pred in new_guards_between(
+                old_text,
+                new_text,
+                added,
+                repo_id=repo_id,
+                rel_path=rel_path,
+                commit_sha=sha,
+                is_permissive=is_permissive,
+            ):
+                collected.setdefault(pred.predicate_id, pred)
+    return list(collected.values())

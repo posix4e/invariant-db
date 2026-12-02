@@ -6,10 +6,10 @@
 ## Footprint Frame Isolation (`core.frame_isolation`)
 
 - **Structural Pattern**: [`Frame`](../patterns/frame.md)
-- **Empirical Predicate Support**: 137
+- **Empirical Predicate Support**: 70
 - **Summary**: Transitions only mutate keys inside the action's declared touched footprint.
-- **Formal Sketch**: `Frame ts touched proj`
-- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Frame`
+- **Formal Sketch**: `Frame (Example.leaseSystem).toTransitionSystem Example.leaseTouched Example.leaseHolders`
+- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Example.lease_frame`, `InvariantDB.Core.Patterns.Frame`, `InvariantDB.Core.Patterns.NonNegative.isInductive_of_frame`
 
 ### When to Use (Trigger Signals)
 - [ ] `touched`
@@ -27,17 +27,17 @@
 
 ### Empirical GitHub Evidence
 
-- **Dafny** (`formal_spec`, `UNKNOWN`): `requires goodPreAndLegalChanges(running) ensures inv2() && inv() {` — [source](https://github.com/dafny-lang/dafny/blob/79e2ec8658bd340c742f434d93af1a19de58317b/Source/IntegrationTests/TestFiles/LitTests/LitTest/concurrency/12-MutexLifetime-short.dfy#L702)
-- **Dafny** (`formal_spec`, `UNKNOWN`): `requires goodPreAndLegalChanges(running) ensures inv2() && inv() {}` — [source](https://github.com/dafny-lang/dafny/blob/79e2ec8658bd340c742f434d93af1a19de58317b/Source/IntegrationTests/TestFiles/LitTests/LitTest/concurrency/08-CounterNoTermination.dfy#L471)
-- **Dafny** (`formal_spec`, `UNKNOWN`): `requires goodPreAndLegalChanges(running) ensures inv2() && inv() {}` — [source](https://github.com/dafny-lang/dafny/blob/79e2ec8658bd340c742f434d93af1a19de58317b/Source/IntegrationTests/TestFiles/LitTests/LitTest/concurrency/07-CounterThreadOwnership.dfy#L693)
+- **Certora** (`formal_spec`, `MIT`): `rule burn: assert balanceOf(other) != otherBalanceBefore => other == from` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/ERC20.spec#L192)
+- **Certora** (`formal_spec`, `MIT`): `rule depositFor: assert balanceOf(other) != otherBalanceBefore => other == receiver` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/ERC20Wrapper.spec#L140)
+- **Certora** (`formal_spec`, `MIT`): `rule recover: assert balanceOf(other) != otherBalanceBefore => other == receiver` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/ERC20Wrapper.spec#L235)
 
 ## Idempotent Retry Handling (`core.idempotent_action`)
 
 - **Structural Pattern**: [`Idempotent`](../patterns/idempotent.md)
-- **Empirical Predicate Support**: 76
+- **Empirical Predicate Support**: 0
 - **Summary**: Repeating an action or webhook retry produces no further state change.
-- **Formal Sketch**: `Idempotent ts action`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Workflow.Example.order_pay_idempotent`
+- **Formal Sketch**: `∀ a, Idempotent (Example.orderSystem).toTransitionSystem a`
+- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.Idempotent`, `InvariantDB.Domains.Ledger.Example.double_entry_idempotent_tx`, `InvariantDB.Domains.Ledger.Example.double_entry_transfer_idempotent`, `InvariantDB.Domains.Ledger.IdempotentTxSpec`, `InvariantDB.Domains.Workflow.Example.order_all_idempotent`, `InvariantDB.Domains.Workflow.Example.order_pay_idempotent`
 
 ### When to Use (Trigger Signals)
 - [ ] `idempotency`
@@ -54,19 +54,13 @@
 - deduplication set of processed keys
 - no-op on already-applied key
 
-### Empirical GitHub Evidence
-
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[1].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L6134)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[2].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L265)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `results[0].status, CreateAccountStatus.created` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L232)
-
 ## Slippage Min-Output & Feature Rollout Bounds (`discovered.slippage_and_rollout_bounds`)
 
 - **Structural Pattern**: [`Bounded`](../patterns/bounded.md)
-- **Empirical Predicate Support**: 55
-- **Summary**: Pricing swaps enforce caller min-output slippage bounds and feature flags clamp rollout percentages within [0, 100].
-- **Formal Sketch**: `SlippageGuard ts minRequired actualOut ∧ RolloutPercentBounded rolloutPct`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.RolloutPercentBounded`, `InvariantDB.Domains.Discovered.SlippageGuard`
+- **Empirical Predicate Support**: 0
+- **Summary**: A swap is accepted only if the output actually paid to the trader, computed from pool state, meets the caller's minimum, and feature-flag rollout percentages stay within [0, 100].
+- **Formal Sketch**: `(∀ x y, SlippageGuard (Example.poolSystem x y).toTransitionSystem Example.poolMinOut Example.poolRealisedOut) ∧ IsInvariant (Example.rolloutSystem).toTransitionSystem (RolloutPercentBounded (fun s => s.pct))`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Discovered.Example.pool_nonvacuous`, `InvariantDB.Domains.Discovered.Example.pool_payout_backed`, `InvariantDB.Domains.Discovered.Example.pool_rejects_slippage`, `InvariantDB.Domains.Discovered.Example.pool_slippage_guard`, `InvariantDB.Domains.Discovered.Example.rollout_bounded`, `InvariantDB.Domains.Discovered.Example.rollout_nonvacuous`, `InvariantDB.Domains.Discovered.Example.zero_payout_violates_guard`, `InvariantDB.Domains.Discovered.RolloutPercentBounded`, `InvariantDB.Domains.Discovered.SlippageGuard`, `InvariantDB.Domains.Discovered.SlippageGuard.balance_increase`
 
 ### When to Use (Trigger Signals)
 - [ ] `slippage`
@@ -82,22 +76,16 @@
 - zero-slippage internal rebalancing pools
 
 ### Inductive Helpers
-- require minOut <= actualOut before swap commit
-- bound rolloutPct <= 100
-
-### Empirical GitHub Evidence
-
-- **Solidity** (`runtime_guard`, `UNKNOWN`): `reserve0 * _amount1 == reserve1 * _amount0, <STR>` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/CVLByExample/Summarization/GhostSummary/SqrRoot/contracts/SqrRoot.sol#L88)
-- **Solidity** (`runtime_guard`, `MIT`): `!blocked[dst], "blocked"` — [source](https://github.com/Vectorized/solady/blob/ca783f241435e5c4662b0175a1fae58f8cf7e3c5/ext/wake/weird/BlockList.sol#L26)
-- **Solidity** (`runtime_guard`, `UNKNOWN`): `c >= a, <STR>` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/DEFI/LiquidityPool/certora/helpers/tokens/SushiToken.sol#L144)
+- compute the output from pool state and require minOut <= quote before swap commit
+- reject explicit rollout percentages above 100 and clamp ramps with min(100, pct + step)
 
 ## Conserved Total Supply (`ledger.conserved_total_supply`)
 
 - **Structural Pattern**: [`Conserved`](../patterns/conserved.md)
-- **Empirical Predicate Support**: 209
+- **Empirical Predicate Support**: 0
 - **Summary**: Sum of all account balances remains invariant across closed-ledger transitions.
-- **Formal Sketch**: `Conserved ts (fun s => totalSupply (balances s))`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.ClosedLedgerSpec`, `InvariantDB.Domains.Ledger.ClosedLedgerSpec.zero_net_supply`, `InvariantDB.Domains.Ledger.Example.double_entry_conserved`
+- **Formal Sketch**: `(∀ a b, Conserved (Example.doubleEntrySystem a b).toTransitionSystem (fun s => totalSupply (Example.ledgerBalances s))) ∧ Conserved Example.signedLedger (fun s => totalSupply s)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.ClosedLedgerSpec`, `InvariantDB.Domains.Ledger.ClosedLedgerSpec.zero_net_supply`, `InvariantDB.Domains.Ledger.Example.doubleEntrySpec`, `InvariantDB.Domains.Ledger.Example.double_entry_conserved`, `InvariantDB.Domains.Ledger.Example.double_entry_nonvacuous`, `InvariantDB.Domains.Ledger.Example.double_entry_supply_conserved`, `InvariantDB.Domains.Ledger.Example.double_entry_total_supply`, `InvariantDB.Domains.Ledger.Example.signedLedgerSpec`, `InvariantDB.Domains.Ledger.Example.signed_ledger_conserved`, `InvariantDB.Domains.Ledger.Example.signed_ledger_zero_supply`, `InvariantDB.Domains.Ledger.totalSupply`
 
 ### When to Use (Trigger Signals)
 - [ ] `transfers`
@@ -112,23 +100,17 @@
 - fee rounding dust in multi-currency splits
 
 ### Inductive Helpers
-- Finsupp sum decomposition
+- Finsupp sum decomposition (totalSupply_add, totalSupply_sub, totalSupply_single)
 - Frame isolation over untouched accounts
 - NonNegative balance guards on debits
-
-### Empirical GitHub Evidence
-
-- **Solidity** (`property_test`, `MIT`): `function invariant_holderCustody() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L536)
-- **Solidity** (`property_test`, `MIT`): `function invariant_holderCustody() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L678)
-- **Solidity** (`property_test`, `MIT`): `function invariant_queueLimit() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L613)
 
 ## Fee Pool & Net Issuance Accounting (`ledger.fee_and_issuance_accounting`)
 
 - **Structural Pattern**: [`Conserved`](../patterns/conserved.md)
-- **Empirical Predicate Support**: 213
-- **Summary**: Open ledgers and fee-splitting ledgers conserve user balances plus fee pools or match tracked net issuance.
-- **Formal Sketch**: `OpenLedgerSpec / FeeLedgerSpec`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.FeeLedgerSpec`, `InvariantDB.Domains.Ledger.OpenLedgerSpec`
+- **Empirical Predicate Support**: 0
+- **Summary**: An open ledger's total supply always equals its tracked net issuance, and a fee-splitting ledger conserves user balances plus the fee pool.
+- **Formal Sketch**: `IsInvariant Example.mintLedger (fun s => totalSupply s.bal = s.issued) ∧ Conserved Example.feeLedger (fun s => totalSupply s.bal + s.feePool)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.Example.feeLedgerSpec`, `InvariantDB.Domains.Ledger.Example.fee_ledger_conserved`, `InvariantDB.Domains.Ledger.Example.fee_ledger_nonvacuous`, `InvariantDB.Domains.Ledger.Example.mintLedgerSpec`, `InvariantDB.Domains.Ledger.Example.mint_ledger_nonvacuous`, `InvariantDB.Domains.Ledger.Example.mint_ledger_rejects_overburn`, `InvariantDB.Domains.Ledger.Example.mint_ledger_supply_matches`, `InvariantDB.Domains.Ledger.FeeLedgerSpec`, `InvariantDB.Domains.Ledger.OpenLedgerSpec`
 
 ### When to Use (Trigger Signals)
 - [ ] `mint`
@@ -146,19 +128,13 @@
 - include feePool in conserved total
 - track netIssued delta on mint/burn
 
-### Empirical GitHub Evidence
-
-- **Certora** (`formal_spec`, `UNKNOWN`): `rule setLtvIntegrity(uint256 ltv) {` — [source](https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/certora/specs/ReserveConfiguration.spec#L61)
-- **Certora** (`formal_spec`, `UNKNOWN`): `rule setLiquidationBonusIntegrity(uint256 bonus) {` — [source](https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/certora/specs/ReserveConfiguration.spec#L73)
-- **Certora** (`formal_spec`, `UNKNOWN`): `rule setDebtCeilingIntegrity(uint256 ceiling) {` — [source](https://github.com/aave/aave-v3-core/blob/782f51917056a53a2c228701058a6c3fb233684a/certora/specs/ReserveConfiguration.spec#L145)
-
 ## Non-Negative Account Balances (`ledger.non_negative_balances`)
 
 - **Structural Pattern**: [`NonNegative`](../patterns/nonnegative.md)
-- **Empirical Predicate Support**: 31
+- **Empirical Predicate Support**: 0
 - **Summary**: All non-exempt accounts maintain non-negative balances across transitions.
-- **Formal Sketch**: `IsInvariant ts (NonNegative exempt (fun s a => balances s a))`
-- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.NonNegative`
+- **Formal Sketch**: `IsInvariant Example.signedLedger (NonNegative {Example.treasury} (fun s k => s k))`
+- **Verified Lean 4 Symbols**: `InvariantDB.Core.Patterns.NonNegative`, `InvariantDB.Core.Patterns.NonNegative.isInductive_of_frame`, `InvariantDB.Domains.Ledger.Example.fee_ledger_nonneg`, `InvariantDB.Domains.Ledger.Example.mint_ledger_nonneg`, `InvariantDB.Domains.Ledger.Example.signed_ledger_nonneg`, `InvariantDB.Domains.Ledger.Example.signed_ledger_nonvacuous`, `InvariantDB.Domains.Ledger.Example.signed_ledger_rejects_overdraft`
 
 ### When to Use (Trigger Signals)
 - [ ] `debit`
@@ -175,19 +151,13 @@
 - precondition amount <= balance[from]
 - Frame isolation on untouched accounts
 
-### Empirical GitHub Evidence
-
-- **Certora** (`formal_spec`, `UNKNOWN`): `invariant alwaysPositive(address a)` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/CVLByExample/Invariant/RequireInvariant/DataInvariant.spec#L12)
-- **Certora** (`formal_spec`, `MIT`): `invariant zeroAddressHasNoApprovedOperator(address a)` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/fv/specs/ERC721.spec#L244)
-- **Certora** (`formal_spec`, `UNKNOWN`): `invariant allowanceOfPoolAlwaysZero(address a)` — [source](https://github.com/Certora/Examples/blob/6348aa1c33585bf08bdb3b49bdb781f165335095/DEFI/ConstantProductPool/certora/spec/ConstantProductPool.spec#L144)
-
 ## Pending Holds Within Balance (`ledger.pending_holds_bounded`)
 
 - **Structural Pattern**: [`Bounded`](../patterns/bounded.md)
-- **Empirical Predicate Support**: 57
+- **Empirical Predicate Support**: 0
 - **Summary**: Reserved pending holds never exceed the account's posted balance.
-- **Formal Sketch**: `IsInvariant ts (HoldLedgerInvariant balance reserved)`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.Example.double_entry_hold_bound`, `InvariantDB.Domains.Ledger.HoldLedgerInvariant`
+- **Formal Sketch**: `∀ a b, IsInvariant (Example.doubleEntrySystem a b).toTransitionSystem (HoldLedgerInvariant (fun s k => Example.ledgerBalances s k) Example.ledgerHeld)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.Example.double_entry_hold_bound`, `InvariantDB.Domains.Ledger.Example.double_entry_hold_invariant`, `InvariantDB.Domains.Ledger.Example.double_entry_rejects_overdraft`, `InvariantDB.Domains.Ledger.HoldLedgerInvariant`
 
 ### When to Use (Trigger Signals)
 - [ ] `hold`
@@ -203,10 +173,4 @@
 ### Inductive Helpers
 - guard amount + hold <= balance on transfer
 - guard hold + amount <= balance on hold placement
-
-### Empirical GitHub Evidence
-
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `accounts_2[1].credits_pending, 0n` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L5850)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `accounts_5[1].credits_pending, 0n` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L5961)
-- **TypeScript** (`runtime_guard`, `Apache-2.0`): `accounts_3[0].credits_pending, 0n` — [source](https://github.com/tigerbeetle/tigerbeetle/blob/95e8ea13890517c59d61bac3d621cc304bc8582d/src/clients/node/src/conformance_test.ts#L5885)
 

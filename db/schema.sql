@@ -22,8 +22,11 @@ CREATE TABLE IF NOT EXISTS mined_predicates (
     line_end INTEGER,
     source_kind VARCHAR NOT NULL,
     language VARCHAR NOT NULL,
-    -- Nullable so non-permissive (copyleft) repos can strip verbatim expressions
-    -- and context snippets while keeping normalized_expr, variable_names, and permalinks.
+    -- License policy (ADR-7): for repositories whose license is not in the permissive
+    -- allow-list, raw_expression and context_snippet are NULL and normalized_expr holds an
+    -- identifier-abstracted shape (`not (v1 > v2.v3)`), never upstream identifiers.
+    -- The CHECK below only guarantees a row has some text; the policy itself is enforced by
+    -- the extractor and by `python -m invariant_miner.quality --check` in CI.
     raw_expression VARCHAR,
     normalized_expr VARCHAR,
     context_snippet VARCHAR,
@@ -130,9 +133,9 @@ LEFT JOIN cluster_stats AS cs
 LEFT JOIN lean_stats AS ls
     ON ls.invariant_id = ci.invariant_id;
 
--- Tier 2 open empirical clusters: clusters not yet promoted/linked into
--- canonical_invariants (excluding quarantined Noise clusters), directly queryable
--- by agents as informal evidence.
+-- Tier 2 open empirical clusters: reviewed clusters with a coherent theme that are not
+-- linked to a canonical invariant (clusters reviewed as `Noise` are excluded). They are
+-- informal evidence only; nothing about them is machine-checked.
 CREATE OR REPLACE VIEW v_agent_unmapped_clusters AS
 SELECT
     ic.cluster_id,

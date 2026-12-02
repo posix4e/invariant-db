@@ -6,10 +6,10 @@
 ## Conserved Total Supply (`ledger.conserved_total_supply`)
 
 - **Structural Pattern**: [`Conserved`](../patterns/conserved.md)
-- **Empirical Predicate Support**: 209
+- **Empirical Predicate Support**: 0
 - **Summary**: Sum of all account balances remains invariant across closed-ledger transitions.
-- **Formal Sketch**: `Conserved ts (fun s => totalSupply (balances s))`
-- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.ClosedLedgerSpec`, `InvariantDB.Domains.Ledger.ClosedLedgerSpec.zero_net_supply`, `InvariantDB.Domains.Ledger.Example.double_entry_conserved`
+- **Formal Sketch**: `(∀ a b, Conserved (Example.doubleEntrySystem a b).toTransitionSystem (fun s => totalSupply (Example.ledgerBalances s))) ∧ Conserved Example.signedLedger (fun s => totalSupply s)`
+- **Verified Lean 4 Symbols**: `InvariantDB.Domains.Ledger.ClosedLedgerSpec`, `InvariantDB.Domains.Ledger.ClosedLedgerSpec.zero_net_supply`, `InvariantDB.Domains.Ledger.Example.doubleEntrySpec`, `InvariantDB.Domains.Ledger.Example.double_entry_conserved`, `InvariantDB.Domains.Ledger.Example.double_entry_nonvacuous`, `InvariantDB.Domains.Ledger.Example.double_entry_supply_conserved`, `InvariantDB.Domains.Ledger.Example.double_entry_total_supply`, `InvariantDB.Domains.Ledger.Example.signedLedgerSpec`, `InvariantDB.Domains.Ledger.Example.signed_ledger_conserved`, `InvariantDB.Domains.Ledger.Example.signed_ledger_zero_supply`, `InvariantDB.Domains.Ledger.totalSupply`
 
 ### When to Use (Trigger Signals)
 - [ ] `transfers`
@@ -24,13 +24,7 @@
 - fee rounding dust in multi-currency splits
 
 ### Inductive Helpers
-- Finsupp sum decomposition
+- Finsupp sum decomposition (totalSupply_add, totalSupply_sub, totalSupply_single)
 - Frame isolation over untouched accounts
 - NonNegative balance guards on debits
-
-### Empirical GitHub Evidence
-
-- **Solidity** (`property_test`, `MIT`): `function invariant_holderCustody() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L536)
-- **Solidity** (`property_test`, `MIT`): `function invariant_holderCustody() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L678)
-- **Solidity** (`property_test`, `MIT`): `function invariant_queueLimit() public view {` — [source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/c00c43cc5acdfaff1c65428f7bf63e0e0c6315cf/test/token/ERC20/extensions/ERC7540.t.sol#L613)
 

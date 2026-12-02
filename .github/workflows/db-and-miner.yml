@@ -1,10 +1,19 @@
 name: DB & Miner Validation
 
+# Validates the Python package and the git-tracked data: lint, the data-quality and
+# license-policy gate, the example queries, the generated catalog and the test suite.
+# Dependencies are installed at the exact versions in miner/constraints.txt.
+#
+# The workflow name is referenced by pages.yml and release.yml; keep them in sync.
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
@@ -12,24 +21,43 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Install invariant-miner with dev dependencies
-        run: pip install -e "./miner[dev]"
+      - name: Install invariant-miner with pinned dependencies
+        run: pip install -c miner/constraints.txt -e "./miner[dev]"
+
+      - name: Lint with ruff
+        run: ruff check miner benchmarks .github/workflows/scripts
 
       - name: Validate DuckDB schema
         run: python -c "from invariant_miner.db import init_db; init_db(':memory:')"
 
+      - name: Data-quality and license-policy gate
+        run: python -m invariant_miner.quality --data-dir data --check
+
+      - name: Execute every statement in db/queries.sql
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          from invariant_miner.snapshots import rebuild_db
+
+          conn = rebuild_db(":memory:", data_dir="data")
+          statements = conn.extract_statements(Path("db/queries.sql").read_text(encoding="utf-8"))
+          for number, statement in enumerate(statements, start=1):
+              rows = conn.execute(statement).fetchall()
+              print(f"statement {number}: {len(rows)} rows")
+          PY
+
       - name: Verify deterministic Markdown catalog is up to date
         run: invariant-db export-catalog --check
-
-      - name: Lint with ruff
-        run: ruff check miner
 
       - name: Run pytest
         run: pytest miner
