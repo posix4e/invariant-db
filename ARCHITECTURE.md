@@ -1,45 +1,56 @@
 # Architecture
 
-`invariant-db` pairs an **empirical database of mined software invariants** (DuckDB + vector embeddings) with a **formal, Mathlib-backed Lean 4 template library**. Its goal is to let both engineers and AI agents start from real-world invariant patterns, understand common edge cases and inductive strengthening helpers, and immediately instantiate machine-checked Lean 4 specifications.
+`invariant-db` pairs an **empirical database of mined software invariants** (DuckDB) with a **Mathlib-backed Lean 4 template library**. The goal is to let engineers and agents start from invariant patterns that occur in real code, see their common exceptions and inductive strengthening helpers, and instantiate machine-checked Lean 4 specifications.
+
+This document describes the design and what the code does. It contains no corpus sizes or benchmark scores: those are generated, and live in [`catalog/README.md`](catalog/README.md), on the site and in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
 
 ---
 
 ## 1. End-to-End Pipeline
 
 ```text
-GitHub Public Repos (Permissive + Copyleft)
+data/corpus_manifest.json
+   curated list of public repositories, each pinned to a commit, with path exclusions
    │
    ▼
-[1. Stratified Repo Sampler] ──► repos (metadata, language, license, domain_hint)
+[1. Harvest]  clone at the pinned commit, record the SPDX license ──► repos
    │
    ▼
-[2. Multi-Language Extractors, Bug-Fix Diff Miner & Boilerplate Filter]
-   │  - Runtime guards: assert, require, debug_assert!, revert (boilerplate filtered)
-   │  - High-signal sources (overweighted): SQL DDL (CHECK/UNIQUE/EXCLUDE/FK),
-   │    property tests (Hypothesis/proptest/fast-check/Foundry), formal specs
-   │    (TLA+/Dafny/Verus/Lean/Certora), bug-fix guard diffs
-   │  - Strip raw_expression & context_snippet for non-permissive licenses;
-   │    record commit_sha for permanent GitHub permalinks
+[2. Extractors + bug-fix diff miner + filters]
+   │  - Captures whole assertions, early-exit guards (stored as the negated condition),
+   │    specification clauses (requires / ensures / invariant, TLA+, CVL), SQL constraints,
+   │    property-test bodies, and guards added by bug-fix commits
+   │  - Drops unit-test code, vendored and generated files, trivial guards, and duplicates
+   │    within a repository (ADR-6)
+   │  - Applies the license policy at extraction time (ADR-7)
+   │  - Records commit_sha for a permanent GitHub permalink
    ▼
-mined_predicates (raw_expression?, normalized_expr, variable_names, commit_sha, FLOAT[] embedding)
+mined_predicates (raw_expression?, normalized_expr, context_snippet?, variable_names, commit_sha)
    │
    ▼
-[3. Normalizer + Unsupervised Semantic Clustering + LLM Synthesis]
-   │  - Canonicalize identifiers/literals while preserving semantic roles
-   │  - HDBSCAN / UMAP over predicate embeddings
-   │  - Synthesize label, summary, structural_hint, when_to_use,
-   │    common_exceptions, inductive_helpers
+[3. Embedding + clustering]
+   │  - A text card per predicate is embedded locally: TF-IDF followed by truncated SVD
+   │  - HDBSCAN runs directly on those vectors; there is no separate projection step
+   │  - Each cluster gets a rule-based label, structural_hint and domain_hints
    ▼
-invariant_clusters ◄──► cluster_memberships   [Tier 2: open empirical evidence]
+invariant_clusters ◄──► cluster_memberships            [Tier 2: empirical evidence]
    │
-   │  (PR-reviewed curation)
    ▼
-canonical_invariants ◄──► invariant_cluster_links   [Tier 1: curated catalog]
+[4. Review]  dump-clusters ──► data/curation/cluster_labels.json ──► apply-cluster-labels
+   │  - Replaces the rule-based label, summary and hints with curated ones
+   │  - Marks clusters that state no invariant as `Noise` (quarantined from the agent views)
+   │  - Creates the links from clusters to canonical invariants
+   ▼
+canonical_invariants ◄──► invariant_cluster_links      [Tier 1: curated catalog]
    │
-   ├──► [4a. Deterministic Markdown Exporter]  ──► catalog/
-   ├──► [4b. Local-First CLI + stdio MCP + Skill] ──► v_agent_invariant_catalog & v_agent_unmapped_clusters
-   └──► [4c. Lean 4 Cross-Validator]           ──► lean_bindings ──► lean/InvariantDB/
+   ├──► [5a. Markdown exporter]        ──► catalog/
+   ├──► [5b. CLI + stdio MCP + Skill]  ──► v_agent_invariant_catalog, v_agent_unmapped_clusters
+   ├──► [5c. Lean cross-check]         ──► lean_bindings ◄──► lean/InvariantDB/
+   ├──► [5d. Site builder]             ──► web/ ──► GitHub Pages
+   └──► [5e. Release workflow]         ──► DuckDB file + embedding Parquet on GitHub Releases
 ```
+
+Steps 1 to 3 are run by `python -m invariant_miner.harvest`; step 4 by `invariant-db dump-clusters` and `invariant-db apply-cluster-labels`. The labels produced by step 3 are heuristics (keyword rules over variable names and sample expressions) and are only a starting point for step 4. The code also contains an optional LLM-backed labeller behind the same interface; the harvest does not use it.
 
 ---
 
@@ -48,7 +59,7 @@ canonical_invariants ◄──► invariant_cluster_links   [Tier 1: curated cat
 The mining, clustering, and formalization taxonomy is grounded in five lines of prior work:
 
 - **Raven**: Mining real-world guard predicates from production codebases and semantically clustering them to discover recurring specification idioms rather than relying solely on synthetic examples.
-- **Kondo (OSDI '24)**: Separating **Regular Invariants**—local/structural properties grouped into *Message*, *Monotonicity*, and *Ownership* patterns—from **Protocol Invariants** that require global or cross-participant reasoning.
+- **Kondo (OSDI '24)**: Separating **Regular Invariants** (local/structural properties grouped into *Message*, *Monotonicity*, and *Ownership* patterns) from **Protocol Invariants** that require global or cross-participant reasoning.
 - **Autogram**: Exploiting the observation that developer-chosen variable and field names (`balance`, `tenant_id`, `epoch`, `reserved`, `nonce`) carry strong latent grammar indicating which invariants apply.
 - **Goldberry**: Organizing discovered invariants into a domain-oriented cluster taxonomy with explicit trigger conditions and exception patterns.
 - **Dwyer et al. (Property Specification Patterns / PSP)**: Providing canonical temporal and state-transition pattern templates that bridge informal developer intent and formal logic.
@@ -57,16 +68,57 @@ The mining, clustering, and formalization taxonomy is grounded in five lines of 
 
 ## 3. Architectural Decisions (ADRs)
 
-| # | Area | Locked-In Decision |
+| # | Area | Decision |
 | --- | --- | --- |
-| **ADR-1** | **Two-Tier Catalog Ontology** | Maintain a **two-tier** separation: curated, PR-reviewed `canonical_invariants` (~50–300 high-signal entries with CI-verified Lean bindings) alongside open empirical `invariant_clusters` (1,000s, queryable directly via `v_agent_unmapped_clusters` as informal evidence before formalization). |
-| **ADR-2** | **Model-Agnostic Vectors & VSS** | Keep `embedding` columns on source tables model-agnostic as `FLOAT[]` for portability across embedding models. When scaling past ~50k rows, materialize an optional fixed-dimension `FLOAT[D]` projection table indexed with DuckDB's `vss` HNSW index. |
-| **ADR-3** | **Hybrid Local-First Agent Retrieval** | Power `query-by-code` via **Autogram variable/type token extraction + DuckDB FTS (BM25) + optional cosine similarity** over structured NL/variable cards. Works fully offline with zero required LLM call at query time. |
-| **ADR-4** | **Relational + Functional Lean Core** | Keep relational `TransitionSystem` as the universal Layer 1 foundation (supporting nondeterministic Consensus/Kondo protocols), paired with first-class deterministic `FuncSystem` (`Option State`) and `ExceptSystem` (`Except Err State`) adapters (`.toTransitionSystem`, `.isInductive_of_exec`, `.isInvariant_of_exec`) in `InvariantDB.Core`. |
-| **ADR-5** | **Lean 4 `module` System & Import Hygiene** | Adopt Lean 4's `module` system (`module`, `public import`, `@[expose] public section`) across all `InvariantDB` files for zero warnings and fast incremental builds. Keep `InvariantDB.Core.TransitionSystem` 100% Mathlib-free, and use targeted granular Mathlib imports (never `import Mathlib`) in `Patterns` and `Domains`. |
-| **ADR-6** | **Stratified Mining & Noise Filtering** | Use stratified multi-source sampling, exclude unit-test fixtures (except property/invariant tests), filter trivial null/type boilerplate before embedding, and overweight high-signal sources (SQL DDL, property tests, formal specs, bug-fix guard diffs). |
-| **ADR-7** | **Permissive + Copyleft License Policy** | Allow both permissive and copyleft repos during mining, always record `commit_sha` for permanent GitHub permalinks, and strip verbatim `raw_expression` and `context_snippet` on non-permissive repos (enforced by `CHECK (raw_expression IS NOT NULL OR normalized_expr IS NOT NULL)`). |
-| **ADR-8** | **Git vs. Release Split & Agent Packaging** | Version all non-embedding tables directly in git (curated JSONL + compact mined Parquet) so `git clone` provides a complete offline-queryable database; publish per-model float embedding Parquet files on GitHub Releases. Distribute agent access as a local-first Python CLI (JSON) + stdio MCP server + bundled Agent Skill (`SKILL.md`). |
+| **ADR-1** | **Two-Tier Catalog Ontology** | Keep two tiers. Tier 1 is `canonical_invariants`: a small curated set, each entry with Lean bindings that CI checks. Tier 2 is the open set of empirical `invariant_clusters`, queryable through `v_agent_unmapped_clusters` as informal evidence before formalization. Curation happens in the JSONL files under `data/canonical/` and in the reviewed cluster label file; clusters marked `Noise` appear in neither agent view. |
+| **ADR-2** | **Model-Agnostic Vectors** | `embedding` and `centroid` columns are `FLOAT[]` so the embedding model can change without a schema change. Vectors are not stored in git; they are computed by the pipeline and shipped as release Parquet files. If a table grows past roughly 50k rows, materialize a fixed-dimension `FLOAT[D]` projection and index it with DuckDB's `vss` HNSW index (`query.materialize_vss_table`). |
+| **ADR-3** | **Local-First Lexical Retrieval** | `query-by-code` is a lexical ranker: it extracts identifier and type tokens from the query (the Autogram idea) and scores Tier 1 and Tier 2 cards with a **BM25 scorer implemented in Python** (`invariant_miner.query`). DuckDB's FTS extension is not used. Nothing calls an LLM or an embedding model at query time. **Vectors are optional and API-only**: `hybrid_query(query_embedding=...)` adds cosine similarity when the caller supplies a query vector in the same space as hydrated embeddings. The CLI and the MCP server never embed a query, so they are lexical only. |
+| **ADR-4** | **Relational + Functional Lean Core** | Keep relational `TransitionSystem` as the universal Layer 1 foundation (it covers nondeterministic protocols), paired with first-class deterministic `FuncSystem` (`Option State`) and `ExceptSystem` (`Except Err State`) adapters (`.toTransitionSystem`, `.isInductive_of_exec`, `.isInvariant_of_exec`) in `InvariantDB.Core`. |
+| **ADR-5** | **Lean 4 `module` System & Import Hygiene** | Use Lean 4's `module` system (`module`, `public import`, `@[expose] public section`) in every `InvariantDB` file. Keep `InvariantDB.Core.TransitionSystem` free of Mathlib, and use targeted Mathlib imports (never `import Mathlib`) in `Patterns` and `Domains`. CI builds with `lake build --wfail`, so a warning fails the build. |
+| **ADR-6** | **Corpus Selection & Filtering** | See [ADR-6 in detail](#adr-6-in-detail-what-is-and-is-not-filtered). |
+| **ADR-7** | **License Policy** | See [ADR-7 in detail](#adr-7-in-detail-license-policy). |
+| **ADR-8** | **Git vs. Release Split & Agent Packaging** | Version every non-embedding table in git (curated JSONL + mined Parquet) so that `git clone` gives a complete, offline-queryable catalog. Publish a prebuilt DuckDB file and the embedding Parquet files on GitHub Releases, built by CI from the tagged commit (`release.yml`), never uploaded by hand. Distribute agent access as a local-first Python CLI (JSON), a stdio MCP server and a bundled Agent Skill. |
+
+### ADR-6 in detail: what is and is not filtered
+
+The corpus is the list in `data/corpus_manifest.json`: repositories chosen by hand to cover the target domains, each pinned to a commit. It is a curated seed list, not a random or stratified sample, so frequencies in the corpus say nothing about software in general.
+
+Filtered out before a row is stored:
+
+- **Paths**: vendored, build and generated directories and generated-file suffixes; files above a size limit; the per-repository `exclude` globs in the manifest (used for verifier and property-test self-tests, vendored code and generated code).
+- **Unit-test code**: excluded both by path (test, fixture, benchmark and sample directories and test-file naming patterns) and by syntactic scope (test functions, modules and blocks). Assertions inside property-based-test constructs are kept and stored with `source_kind = 'property_test'`.
+- **Trivial guards**: null, type and truthiness checks, bare names, and expressions that state no relation or are too short or too long.
+- **Duplicates within a repository**: one row per normalized expression per repository. When the same expression is found more than once, the row kept comes from, in order of preference, a bug-fix diff, a formal spec, a SQL constraint, a property test, a runtime guard.
+- **Volume**: at most a fixed number of files and of predicates per repository (both limits are in the manifest), sampled evenly across directories rather than taken as an alphabetical prefix.
+
+Not filtered:
+
+- **Duplicates across repositories.** The same normalized expression in two repositories is two rows.
+- **Relevance.** Extraction is syntactic. Nothing judges whether a captured guard is an application invariant; that judgement is made per cluster in review, where clusters are either labelled or marked `Noise`.
+- **Unclustered and `Noise` rows.** Predicates that HDBSCAN leaves unclustered, and members of `Noise` clusters, stay in `mined_predicates`. They are reachable with SQL but through neither agent view.
+- **Source kinds are not reweighted.** No source kind is over- or under-sampled; the preference order above only decides which duplicate survives.
+
+`python -m invariant_miner.quality --data-dir data --check` re-measures these properties on the committed snapshot (declaration-only rows, dropped relations, unbalanced captures, test-path guards, within-repository duplicates, one repository dominating the corpus, and more) and fails CI on any violation.
+
+### ADR-7 in detail: license policy
+
+Repositories under any license may be mined. What is stored depends on whether the repository's SPDX license is on the permissive allow-list (`sampler.PERMISSIVE_LICENSES`). A missing or unrecognised license is treated as not permissive.
+
+| Column | Permissive license | Any other license |
+| --- | --- | --- |
+| `raw_expression` | verbatim expression | `NULL` |
+| `context_snippet` | surrounding lines | `NULL` |
+| `normalized_expr` | expression with literals masked | **identifier-abstracted shape**: every project identifier is replaced by a positional placeholder (`v1`, `v2`, …); only operators, keywords, literal placeholders and bracket structure remain |
+| `variable_names` | kept, in order of appearance | kept as an alphabetically sorted bag of identifier tokens (used for retrieval; the order carries no code structure) |
+| `commit_sha`, `file_path`, lines | kept | kept, so the permalink still leads to the original source |
+
+For a non-permissive repository the database therefore holds a pointer to the source and a description of its shape, and no line of the source can be reconstructed from the row.
+
+How it is enforced:
+
+- **At extraction time**, the extractor writes these values itself when the repository is not permissive.
+- **By a test** in the miner test suite, and **by the CI gate** `python -m invariant_miner.quality --data-dir data --check`, which fails if any row of a non-permissive repository has a non-`NULL` `raw_expression` or `context_snippet`, or a `normalized_expr` that contains anything other than placeholders and keep-words.
+- **Not by the schema.** `CHECK (raw_expression IS NOT NULL OR normalized_expr IS NOT NULL)` in `db/schema.sql` only guarantees that every row has some expression text. It says nothing about licenses and does not enforce this policy.
 
 ---
 
@@ -74,21 +126,23 @@ The mining, clustering, and formalization taxonomy is grounded in five lines of 
 
 | Object | Role |
 | --- | --- |
-| `repos` | Crawled GitHub repositories, primary language, SPDX license, stars, and domain hint. |
-| `mined_predicates` | Extracted guards, constraints, property tests, formal specs, and diff-mined guards with `commit_sha`, nullable `raw_expression`, `normalized_expr`, `variable_names VARCHAR[]`, and `embedding FLOAT[]`. |
-| `invariant_clusters` | Clusters produced by unsupervised embedding clustering (`centroid FLOAT[]`, `structural_hint`, `domain_hints VARCHAR[]`, `member_count`). |
-| `cluster_memberships` | Many-to-many weighted membership mapping `mined_predicates` to `invariant_clusters`. |
-| `canonical_invariants` | Curated Tier 1 catalog entries (`structural_pattern`, `domains`, `formal_sketch`, `when_to_use`, `common_exceptions`, `inductive_helpers`, `embedding`). |
-| `invariant_cluster_links` | Provenance links connecting `canonical_invariants` to empirical `invariant_clusters`. |
-| `lean_bindings` | Links each `canonical_invariant` to a concrete `(lean_module, lean_symbol, kind)` verified in CI. |
-| `v_agent_invariant_catalog` | Tier 1 agent-ready view pre-aggregating `empirical_predicate_count` from linked clusters and `lean_symbols` from `lean_bindings` without Cartesian double-counting. |
-| `v_agent_unmapped_clusters` | Tier 2 view exposing empirical `invariant_clusters` not yet promoted/linked into `canonical_invariants`. |
+| `repos` | Mined GitHub repositories: URL, primary language, SPDX license, stars, domain hint. |
+| `mined_predicates` | Extracted guards, constraints, property-test assertions, formal-spec clauses and bug-fix guards, with `commit_sha`, nullable `raw_expression` and `context_snippet`, `normalized_expr`, `variable_names VARCHAR[]` and an optional `embedding FLOAT[]`. |
+| `invariant_clusters` | Clusters of predicates (`label`, `summary`, `structural_hint`, `domain_hints VARCHAR[]`, `member_count`, optional `centroid FLOAT[]`). `structural_hint = 'Noise'` marks a quarantined cluster. |
+| `cluster_memberships` | Membership of `mined_predicates` in `invariant_clusters`, with a confidence. |
+| `canonical_invariants` | Curated Tier 1 entries (`structural_pattern`, `domains`, `formal_sketch`, `when_to_use`, `common_exceptions`, `inductive_helpers`, optional `embedding`). |
+| `invariant_cluster_links` | Links from `canonical_invariants` to the empirical `invariant_clusters` that support them. |
+| `lean_bindings` | Binds a canonical invariant to a Lean declaration `(lean_module, lean_symbol, kind)`. CI checks every row against the library (section 6). |
+| `v_agent_invariant_catalog` | Tier 1 view with `empirical_predicate_count` aggregated from linked clusters and `lean_symbols` from `lean_bindings`, without double counting. |
+| `v_agent_unmapped_clusters` | Tier 2 view: clusters that are not linked to a canonical invariant and are not `Noise`. |
+
+The vector columns are `NULL` in a database rebuilt from a plain checkout; they are filled when a release's embedding Parquet files are supplied (`--embeddings-dir`).
 
 ---
 
 ## 5. Two-Layer Lean 4 + Mathlib Library (`lean/`)
 
-Pinned to `leanprover/lean4:v4.36.0` and `mathlib4` `v4.36.0` with `relaxedAutoImplicit = false`:
+Pinned to `leanprover/lean4:v4.36.0` and Mathlib `v4.36.0` with `relaxedAutoImplicit = false`.
 
 ### Layer 1: `InvariantDB.Core`
 
@@ -96,20 +150,52 @@ Pinned to `leanprover/lean4:v4.36.0` and `mathlib4` `v4.36.0` with `relaxedAutoI
   - `TransitionSystem State Act` (`init`, `step`), `Reachable ts s`, `IsInvariant ts P`, `IsInductive ts P`
   - Deterministic adapters: `FuncSystem` (`Option State`) and `ExceptSystem` (`Except Err State`) with `.toTransitionSystem`, `.isInductive_of_exec`, `.isInvariant_of_exec`
   - Meta-theorems: `IsInductive.isInvariant`, `IsInductive.and`, `isInvariant_of_strengthening`
-- **`InvariantDB.Core.Patterns`**:
-  - 10 reusable structural templates: `Conserved` (with `Conserved.const_on_reachable`), `NonNegative` (parameterized by an `exempt` set), `Bounded`, `Frame`, `Monotonic`, `Exclusive`, `Idempotent`, `Referential`, `DisjointAlloc`, and `RoundTrip`.
+- **`InvariantDB.Core.Patterns`**: the reusable structural templates `Conserved`, `NonNegative` (parameterized by an `exempt` set), `Bounded`, `Frame`, `Monotonic`, `Exclusive`, `Idempotent`, `Referential`, `DisjointAlloc` and `RoundTrip`, with composition lemmas.
 
 ### Layer 2: `InvariantDB.Domains`
 
-Mathlib-backed domain bundles and compiling worked examples across six v1 domains, plus new domains surfaced bottom-up from M2 clustering:
+Mathlib-backed specification bundles and worked examples, one module per domain:
 
-1. **Financial Ledgers & Accounting** (`InvariantDB.Domains.Ledger`, scaffolded with `Finsupp`-backed `totalSupply`, `ClosedLedgerSpec`, and `ClosedLedgerSpec.zero_net_supply`)
-2. **Auth, RBAC & Multi-Tenancy** (`InvariantDB.Domains.Auth`)
-3. **Workflows & State Machines** (`InvariantDB.Domains.Workflow`)
-4. **Resource Allocation, Inventory & Booking** (`InvariantDB.Domains.Allocation`)
-5. **Distributed Protocols & Consensus** (`InvariantDB.Domains.Consensus`)
-6. **Caches, Storage & Serialization** (`InvariantDB.Domains.Storage`)
+- **Financial Ledgers & Accounting**: `InvariantDB.Domains.Ledger`
+- **Auth, RBAC & Multi-Tenancy**: `InvariantDB.Domains.Auth`
+- **Workflows & State Machines**: `InvariantDB.Domains.Workflow`
+- **Resource Allocation, Inventory & Booking**: `InvariantDB.Domains.Allocation`
+- **Distributed Protocols & Consensus**: `InvariantDB.Domains.Consensus`
+- **Caches, Storage & Serialization**: `InvariantDB.Domains.Storage`
+- **Additional hand-written templates** (replay protection, rate limiting, slippage and rollout bounds): `InvariantDB.Domains.Discovered`. These were written top-down; they are not derived from clusters.
 
-### CI Cross-Validation
+Each `lean_bindings` row names a declaration as `lean_module` plus `lean_symbol`, where the symbol is relative to the namespace of the same name as the module (`InvariantDB.Domains.Consensus` + `Example.quorum_agreement`).
 
-Every `lean_bindings` row in DuckDB identifies a `lean_module` and `lean_symbol` for a Tier 1 `canonical_invariant`. In Milestone 1, CI generates a Lean verification module containing `#check` assertions for every registered symbol so that renames, deletions, or broken module paths fail the build immediately.
+---
+
+## 6. Continuous Integration
+
+Four workflows under `.github/workflows/`. Third-party actions are pinned to commit SHAs, and Python dependencies are installed at the exact versions in `miner/constraints.txt`.
+
+### `db-and-miner.yml`: data and package validation
+
+`ruff check`, schema load, the data-quality and license gate (ADR-6, ADR-7), execution of every statement in `db/queries.sql`, `invariant-db export-catalog --check` (the committed catalog must equal the generated one) and `pytest`.
+
+### `lean.yml`: Lean build and catalog cross-validation
+
+1. **Text guard.** The sources under `lean/` must not contain the words `sorry`, `axiom`, `native_decide` or `admit`.
+2. **Build.** `lake build --wfail`: any warning, including "declaration uses 'sorry'", fails the build.
+3. **Coverage (Python side).** Every canonical invariant must have at least one `lean_bindings` row (`check_canonical_coverage`) and at least one of kind `theorem` (`check_theorem_coverage`). An invariant bound only to definitions or structures has a name in the library but nothing proved about it.
+4. **Cross-check (Lean side).** `invariant_miner.lean_check` generates a plain Lean file that imports `Lean`, the library root and every bound module, and runs one metaprogram per catalog row. `lake env lean` on that file fails when:
+   - **existence**: a bound symbol is not a declaration in the environment;
+   - **kind**: its declaration kind differs from the row's `kind`. `theorem` must be a theorem, `def` a definition, `structure` a structure. A `def` recorded as a `theorem`, or the reverse, is an error;
+   - **axioms**: `Lean.collectAxioms` reports, for a bound declaration, any axiom other than `propext`, `Classical.choice` and `Quot.sound` (a `sorry` shows up here as `sorryAx`), or any axiom at all is declared under the `InvariantDB` namespace or in an `InvariantDB` module;
+   - **sketch identifiers**: an identifier in a canonical invariant's `formal_sketch` does not resolve after `open InvariantDB.Core InvariantDB.Core.Patterns` and the namespaces of that invariant's bound modules.
+5. **Self-test.** The test suite regenerates the file with a missing symbol, a wrong kind, an unresolvable sketch identifier, a custom axiom and a `sorry`, and requires Lean to reject each one, so a cross-check that silently stopped checking would itself fail CI.
+
+The sketch check is a name check, defined as follows. Identifier tokens are extracted from the sketch text. A token that starts with an uppercase letter (`IsInvariant`, `Patterns.Conserved`, `Example.quorum_agreement`) must resolve to a declaration. A dotted token with a lowercase head (`spec.balances`) is skipped when its head is bound by a binder in the sketch or when no prefix of it names a declaration, since it is then a projection on a variable; otherwise it must resolve in full. Undotted lowercase tokens are never checked, because in a sketch they are placeholder or bound variables. `Prop`, `Type` and `Sort` are ignored. This catches a sketch that refers to a renamed or deleted definition; it does not prove that the sketch type-checks or that a bound theorem states it. Every `formal_sketch` in `data/` is a closed proposition about a worked example, so CI also passes `--elaborate-sketches`: the generator emits each sketch as `example : Prop := (...)` and Lean must elaborate it. A sketch that no longer type-checks therefore fails the build, although CI still does not prove that a bound theorem states the sketch.
+
+What "checked in CI" therefore means for a binding: the declaration exists, is of the stated kind, and rests only on Lean's three standard axioms. Whether a theorem is the right theorem for its canonical invariant is a matter for review.
+
+### `pages.yml`: gated deployment
+
+The site is not deployed on push. The workflow is triggered when either validation workflow completes on `main`, looks up the latest run of both validation workflows for that exact commit, and builds and deploys that commit only if both succeeded and it is still the tip of `main`.
+
+### `release.yml`: data releases
+
+Runs on a `v*` tag or manually with a version. It refuses to run for a commit that has not passed both validation workflows, rebuilds the DuckDB file from `data/`, recomputes the embeddings with the pipeline's own code, writes `SHA256SUMS` and a manifest, and attaches everything to the GitHub release. The job that builds has a read-only token; a separate job that runs no repository code uploads the result.

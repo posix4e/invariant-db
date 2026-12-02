@@ -1,111 +1,152 @@
 # invariant-db
 
-**Queryable database of mined software application invariants (DuckDB + embeddings) paired with a Mathlib-backed Lean 4 library of reusable invariant templates and domain bundles.**
+**A queryable DuckDB database of invariants mined from public source repositories, paired with a Mathlib-backed Lean 4 library of reusable invariant templates and worked examples.**
 
-- **Interactive Progress & Catalog Explorer**: https://posix4e.github.io/invariant-db/
-- **Architecture & Decisions**: [`ARCHITECTURE.md`](ARCHITECTURE.md) · **Browse Catalog**: [`catalog/README.md`](catalog/README.md) · **Data Release**: [`v0.1.0`](https://github.com/posix4e/invariant-db/releases/tag/v0.1.0)
+- **Site (progress and catalog explorer)**: https://posix4e.github.io/invariant-db/
+- **Architecture and decisions**: [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- **Generated catalog, with the measured corpus counts**: [`catalog/README.md`](catalog/README.md)
+- **Benchmark method and results**: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)
+- **Data releases**: [GitHub Releases](https://github.com/posix4e/invariant-db/releases) (read [Data releases](#data-releases) first)
 
-`invariant-db` is built for both **human engineers** and **AI coding/verification agents**. It bridges the gap between empirical invariants written in real-world production software and machine-checked formal specifications in Lean 4.
+`invariant-db` is meant for engineers and for coding or verification agents. It connects guards, constraints and specification clauses that developers actually wrote to machine-checked Lean 4 statements of the same properties.
 
----
-
-## Core Architecture
-
-1. **Two-Tier DuckDB Catalog (`db/`, `miner/`)**
-   - **Tier 1 (`canonical_invariants`)**: Curated, PR-reviewed entries (~50–300 high-signal invariants) paired with CI-verified Lean 4 bindings (`lean_bindings`), trigger signals (`when_to_use`), `common_exceptions`, and `inductive_helpers`.
-   - **Tier 2 (`invariant_clusters`, `mined_predicates`)**: Open empirical clusters (1,000s) directly queryable by agents via `v_agent_unmapped_clusters` as informal evidence even before formalization.
-   - **Offline-first versioning**: All non-embedding tables are versioned directly in git (curated JSONL + compact mined Parquet); per-model float embedding Parquet files live on GitHub Releases and hydrate `FLOAT[]` columns locally. Binary `.duckdb` files are excluded from git.
-2. **Bottom-Up Empirical Mining & Clustering (`miner/`)**
-   - Stratified multi-source sampling across Rust, TypeScript, Go, Python, Solidity, SQL, Java, TLA+, Dafny, Verus, and Lean — excluding unit-test fixtures (except property/invariant tests), filtering trivial null/type boilerplate, and overweighting SQL DDL, property tests, formal specs, and bug-fix guard diffs.
-   - Allows permissive and copyleft repos while recording `commit_sha` for permanent GitHub permalinks and stripping verbatim `raw_expression` and `context_snippet` on non-permissive repos.
-   - Design informed by **Raven**, **Kondo (OSDI '24)**, **Autogram**, **Goldberry**, and **Dwyer et al. PSP** (see [`ARCHITECTURE.md`](ARCHITECTURE.md)).
-3. **Mathlib-Backed Lean 4 Library (`lean/`)**
-   - Pinned to `leanprover/lean4:v4.36.0` and `mathlib4` tag `v4.36.0`, using Lean 4's `module` system with targeted granular Mathlib imports.
-   - **Layer 1 (`InvariantDB.Core`)**: Mathlib-free `TransitionSystem`, `Reachable`, `IsInvariant`, `IsInductive`, deterministic `FuncSystem` / `ExceptSystem` adapters, meta-theorems, and 10 reusable structural patterns (`Conserved`, `NonNegative`, `Bounded`, `Frame`, `Monotonic`, `Exclusive`, `Idempotent`, `Referential`, `DisjointAlloc`, `RoundTrip`).
-   - **Layer 2 (`InvariantDB.Domains`)**: Domain bundles + worked examples across 6 v1 domains (Financial Ledgers & Accounting; Auth, RBAC & Multi-Tenancy; Workflows & State Machines; Resource Allocation, Inventory & Booking; Distributed Protocols & Consensus; Caches, Storage & Serialization) plus new categories surfaced bottom-up by clustering.
-4. **Deterministic Catalog & Local-First Agent Tooling (`catalog/`)**
-   - Deterministically exported Markdown summaries under `catalog/`.
-   - Local-first Python CLI (JSON output), stdio MCP server, and bundled Agent Skill (`SKILL.md`) using hybrid Autogram token extraction + DuckDB FTS (BM25) + optional cosine similarity — with zero required LLM calls at query time.
+This README does not quote corpus sizes or benchmark scores. Those numbers change whenever the data is regenerated, so they are only published where they are computed: the generated catalog, the site and `benchmarks/RESULTS.md`.
 
 ---
 
-## Repository Layout
+## What is in the repository
+
+1. **A two-tier catalog in DuckDB (`db/`, `data/`)**
+   - **Tier 1, `canonical_invariants`**: a small curated set of invariants. Each entry has a structural pattern, a `formal_sketch`, trigger signals (`when_to_use`), `common_exceptions`, `inductive_helpers`, and one or more `lean_bindings` that CI checks against the Lean library.
+   - **Tier 2, `invariant_clusters` and `mined_predicates`**: empirical clusters of mined predicates. Clusters that are not linked to a Tier 1 entry and are not marked as noise are exposed through the view `v_agent_unmapped_clusters` as informal evidence.
+   - **Git is the source of truth.** Every non-embedding table is versioned as text or Parquet under `data/` (curated JSONL for Tier 1, Parquet for the mined tables), and the DuckDB database is rebuilt from `db/schema.sql` plus `data/`. Binary `.duckdb` files and float embeddings are not committed.
+2. **A mining and clustering pipeline (`miner/`)**
+   - The corpus is a curated list of public repositories, each pinned to a commit, in `data/corpus_manifest.json`. It is a hand-picked list chosen to cover the target domains, not a statistical sample of GitHub.
+   - Extractors exist for Rust, Solidity, Python, TypeScript and JavaScript, Go, Java, C and C++, Zig, SQL, TLA+, Dafny, Lean and Certora CVL (see `EXT_LANGUAGE` in `miner/src/invariant_miner/extractors.py`). Having an extractor does not mean the corpus holds a useful number of rows for that language: the measured counts are in [`catalog/README.md`](catalog/README.md), and `python -m invariant_miner.quality --data-dir data` prints the rows per language.
+   - Unit-test code, vendored and generated files, trivial null/type guards and duplicates within a repository are filtered out; assertions inside property-based tests are kept. [`ARCHITECTURE.md`](ARCHITECTURE.md) (ADR-6) lists exactly what is and is not filtered.
+   - Every row records the `commit_sha` it was mined at, so it has a permanent GitHub permalink. For repositories whose license is not on the permissive allow-list, no source text is stored (ADR-7).
+   - Predicates are embedded locally (TF-IDF + truncated SVD), clustered with HDBSCAN and given a rule-based label. Curated labels, the noise quarantine and the links from clusters to Tier 1 entries are applied from the reviewed label file `data/curation/cluster_labels.json`, which records a rationale for every link.
+3. **A Lean 4 library (`lean/`)**
+   - Pinned to `leanprover/lean4:v4.36.0` and Mathlib `v4.36.0`, written with Lean's `module` system and targeted Mathlib imports.
+   - **`InvariantDB.Core`**: a Mathlib-free `TransitionSystem` with `Reachable`, `IsInvariant`, `IsInductive`, deterministic `FuncSystem` / `ExceptSystem` adapters and meta-theorems, plus the structural patterns `Conserved`, `NonNegative`, `Bounded`, `Frame`, `Monotonic`, `Exclusive`, `Idempotent`, `Referential`, `DisjointAlloc` and `RoundTrip`.
+   - **`InvariantDB.Domains`**: specification bundles and worked examples for financial ledgers, auth/RBAC and multi-tenancy, workflows and state machines, resource allocation and booking, distributed protocols and consensus, storage and serialization, and a module of additional hand-written templates (replay protection, rate limiting, slippage and rollout bounds).
+4. **Outputs for people and agents**
+   - `catalog/`: Markdown generated deterministically from the database (`invariant-db export-catalog`). CI fails if it is out of date.
+   - `invariant-db` CLI (every command prints JSON), a stdio MCP server (`invariant-db mcp`) and an Agent Skill ([`skills/invariant-db/SKILL.md`](skills/invariant-db/SKILL.md)). They work offline from `data/` and make no LLM calls.
+   - `web/`: the static site, built by `invariant-db build-site` and deployed to GitHub Pages.
+
+### How retrieval works
+
+`invariant-db query-by-code` is a lexical ranker. It extracts identifier and type tokens from the snippet you give it and scores the catalog cards with a BM25 implementation written in Python (`invariant_miner.query`). It does not use DuckDB's full-text-search extension, and neither the CLI nor the MCP server performs dense or embedding retrieval: they cannot embed a query. Vector similarity is available only through the Python API (`hybrid_query(query_embedding=...)`) and plain SQL ([`db/queries.sql`](db/queries.sql), queries 3 and 4), and only on a database whose embeddings were hydrated from a release.
+
+---
+
+## Repository layout
 
 ```text
 invariant-db/
-├── README.md
-├── ARCHITECTURE.md
-├── LICENSE
-├── .gitignore
-├── .github/
-│   └── workflows/
-│       ├── lean.yml
-│       └── db-and-miner.yml
+├── README.md, ARCHITECTURE.md, LICENSE, .gitignore
+├── .github/workflows/        CI: validation, Lean build and cross-check, gated Pages deploy,
+│                             release build (helper scripts in scripts/)
 ├── db/
-│   ├── schema.sql
-│   └── queries.sql
-├── miner/
-│   ├── pyproject.toml
-│   ├── src/invariant_miner/
-│   │   ├── __init__.py
-│   │   ├── models.py
-│   │   └── db.py
-│   └── tests/
-│       └── test_db.py
-├── catalog/
-│   └── README.md
-└── lean/
-    ├── lean-toolchain
-    ├── lakefile.toml
-    ├── InvariantDB.lean
-    └── InvariantDB/
-        ├── Core/
-        │   ├── TransitionSystem.lean
-        │   └── Patterns.lean
-        └── Domains/
-            └── Ledger.lean
+│   ├── schema.sql            tables and the two agent-facing views
+│   └── queries.sql           example queries; CI executes every statement
+├── data/                     git-tracked snapshots: the source of truth for the database
+│   ├── corpus_manifest.json  mined repositories, pinned commits, path exclusions
+│   ├── curation/             reviewed cluster labels: noise tags and Tier 1 links with rationale
+│   ├── canonical/            Tier 1 as JSONL: invariants, cluster links, Lean bindings
+│   └── mined/                Tier 2 as Parquet: repos, predicates, clusters, memberships
+├── miner/                    Python package `invariant-miner` (installs the `invariant-db` CLI)
+│   ├── pyproject.toml        dependencies and tool configuration
+│   ├── constraints.txt       exact versions used by CI and release builds
+│   ├── src/invariant_miner/  see the table below
+│   └── tests/                pytest suite
+├── lean/                     Lean 4 + Mathlib project (toolchain and Mathlib revision pinned)
+│   ├── InvariantDB.lean      library root
+│   └── InvariantDB/
+│       ├── Core/             transition systems and structural patterns
+│       └── Domains/          per-domain specification bundles and worked examples
+├── catalog/                  generated Markdown catalog; do not edit by hand
+├── benchmarks/               retrieval benchmark: fixtures, evaluation script, RESULTS.md
+├── skills/invariant-db/      Agent Skill
+└── web/                      static site sources
 ```
+
+Modules of `miner/src/invariant_miner/`, by role:
+
+| Role | Modules |
+| --- | --- |
+| Schema, models, snapshots | `db`, `models`, `snapshots` (deterministic export to `data/` and rebuild from it) |
+| Corpus and mining | `sampler` (corpus manifest, license allow-list), `harvest` (end-to-end run), `extractors` and `lexing` (per-language extraction), `diff_miner` (guards added by bug-fix commits), `normalizer` |
+| Data-quality and license gate | `quality` |
+| Embedding, clustering, review | `embeddings`, `clustering`, `cluster_review` (dump clusters for review, apply a reviewed label file) |
+| Retrieval and agent surface | `query`, `cli`, `mcp_server` |
+| Generated outputs and checks | `exporter` (Markdown catalog), `site_builder` (site data), `lean_check` (Lean cross-check, template snippets) |
 
 ---
 
 ## Quickstart
 
-### 1. DuckDB Schema & `invariant-miner` (Python 3.12+)
+### Python package and database (Python 3.12)
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e "./miner[dev]"
+pip install -c miner/constraints.txt -e "./miner[dev]"
 
-# Initialize a local DuckDB database from db/schema.sql
-python -c "from invariant_miner.db import init_db; conn = init_db('invariant.duckdb'); print(conn.execute('SHOW ALL TABLES').fetchall())"
+# Query the catalog offline, straight from data/
+invariant-db query-by-code --code "fn transfer(from_balance, amount)" --json
+invariant-db lookup-domain ledger --json
+invariant-db get-lean-template ledger.conserved_total_supply --json
 
-# Run validation checks
-ruff check miner
+# Build a DuckDB file to query with SQL (see db/queries.sql)
+invariant-db rebuild-db invariant.duckdb
+```
+
+`invariant-db --help` lists every command.
+
+The checks CI runs:
+
+```bash
+ruff check miner benchmarks
+python -m invariant_miner.quality --data-dir data --check
+invariant-db export-catalog --check
 pytest miner
 ```
 
-See [`db/queries.sql`](db/queries.sql) for agent-facing SQL and cosine-similarity queries against `v_agent_invariant_catalog`, `v_agent_unmapped_clusters`, `canonical_invariants`, and `mined_predicates`.
-
-### 2. Lean 4 + Mathlib Library
+### Lean library
 
 Requires [`elan`](https://github.com/leanprover/elan).
 
 ```bash
 cd lean
 lake exe cache get
-lake build
+lake build --wfail
 ```
+
+To run the catalog cross-check that CI runs (each bound symbol exists, has the recorded kind and uses only Lean's standard axioms; every `formal_sketch` identifier resolves):
+
+```bash
+invariant-db check-lean        # writes lean/InvariantDB/Generated/BindingsCheck.lean (git-ignored)
+(cd lean && lake env lean InvariantDB/Generated/BindingsCheck.lean)
+```
+
+CI also requires every canonical invariant to have at least one binding of kind `theorem`.
 
 ---
 
-## Roadmap
+## Data releases
 
-Development is organized into four milestones tracked in GitHub Issues:
+A plain `git clone` is complete for everything except vectors: it rebuilds the full catalog with no embeddings. Releases add a prebuilt DuckDB file and the embedding Parquet files, which `invariant-db --embeddings-dir <dir> ...` uses to hydrate the `FLOAT[]` columns.
 
-- **M1: Foundation** — DuckDB schema validation, git-tracked JSONL/Parquet + release embedding snapshots, VSS hybrid query layer, Lean 4 + Mathlib CI, and DB-to-Lean symbol cross-validation.
-- **M2: Mining & Clustering** — Stratified GitHub repo sampling, multi-language predicate extraction, bug-fix diff mining, embeddings, bottom-up clustering, and v0.1 seed harvest (10k+ predicates).
-- **M3: Lean 4 Library** — Complete Mathlib-backed domain bundles and compiling worked examples across all 6 v1 domains plus newly discovered clusters.
-- **M4: Catalog & Agents** — Deterministic DuckDB-to-Markdown exporter (`catalog/`), local-first Python CLI / stdio MCP server / Agent Skill, and invariant-suggestion recall benchmark.
+**`v0.1.0` is not the current data.** That release was tagged after the first mining run, before the Lean bindings of milestone M3 and before the cluster curation, so its catalog, cluster labels, links and noise quarantine differ from `main`, and some of its canonical embeddings belong to entries that no longer exist. Do not treat it as a snapshot of this repository.
 
-See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full system design and architectural decision records.
+Releases are built only by the [`release.yml`](.github/workflows/release.yml) workflow, from the tagged commit: it rebuilds the database from `data/`, recomputes the embeddings, and attaches the files with their SHA-256 sums. A new release has to be cut with that workflow before the release assets match `main` again; until then, rebuild from `data/`.
+
+---
+
+## Development status
+
+Work is tracked in GitHub milestones: M1 (schema, snapshots, Lean core and CI), M2 (mining and clustering), M3 (Lean domain library), M4 (catalog, CLI, MCP server, Skill and benchmark) and M5 (remediation of the independent audit, tracked in [issue #21](https://github.com/posix4e/invariant-db/issues/21)).
+
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the system design and the architectural decision records.

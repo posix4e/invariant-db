@@ -1,6 +1,17 @@
--- Example SQL + vector-similarity queries for coding & verification agents.
--- Primary query path uses hybrid local-first retrieval: Autogram variable/type
--- tokens + DuckDB FTS (BM25) + optional cosine similarity over FLOAT[] embeddings.
+-- Example SQL queries for coding & verification agents.
+--
+-- Every statement runs against a database built from db/schema.sql + data/
+-- (`invariant-db rebuild-db <file>`); CI executes this file on each push.
+--
+-- These queries are plain SQL. The `invariant-db query-by-code` command does its own
+-- ranking in Python (identifier/type tokens plus a BM25 scorer in
+-- `invariant_miner.query`); it does not use DuckDB's FTS extension, which is never loaded.
+--
+-- Queries 3 and 4 use vectors. The git-tracked snapshots carry no embeddings, so on a
+-- database rebuilt from a plain checkout they run and return zero rows. They return
+-- results once vectors are hydrated from a release: either open the release .duckdb
+-- file, or download the release Parquet files and rebuild with
+-- `invariant-db --embeddings-dir <dir> rebuild-db <file>`.
 
 -- 1. Browse the curated Tier 1 agent catalog ranked by empirical GitHub support.
 SELECT
@@ -26,25 +37,47 @@ FROM v_agent_invariant_catalog
 WHERE list_contains(domains, 'ledger')
   AND structural_pattern = 'Conserved';
 
--- 3. Semantic vector similarity search over canonical_invariants.
--- Replace the literal query vector with your embedding model's output.
--- Note: For large fixed-dimension embeddings FLOAT[D] (>50k rows), materialize
+-- 3. Vector similarity over canonical_invariants: the nearest neighbours of one entry.
+-- Requires hydrated embeddings (see the header); returns zero rows without them.
+-- The query vector is the stored embedding of a named invariant, so the query works for
+-- any embedding model and dimension. To search with your own vector, replace the `query`
+-- CTE with `SELECT [...]::FLOAT[] AS vec` produced by the same model as the stored rows.
+-- Note: for large fixed-dimension embeddings FLOAT[D] (>50k rows), materialize
 -- a per-model table and enable DuckDB's `vss` HNSW index:
 --   INSTALL vss; LOAD vss; CREATE INDEX ... USING HNSW (...) WITH (metric = 'cosine');
+WITH query AS (
+    SELECT embedding AS vec
+    FROM canonical_invariants
+    WHERE invariant_id = 'ledger.conserved_total_supply'
+      AND embedding IS NOT NULL
+)
 SELECT
-    invariant_id,
-    name,
-    structural_pattern,
-    domains,
-    list_cosine_similarity(embedding, [0.1, 0.2, 0.3]::FLOAT[]) AS similarity
-FROM canonical_invariants
-WHERE embedding IS NOT NULL
-  AND length(embedding) = 3
-ORDER BY similarity DESC
+    ci.invariant_id,
+    ci.name,
+    ci.structural_pattern,
+    ci.domains,
+    list_cosine_similarity(ci.embedding, query.vec) AS similarity
+FROM canonical_invariants AS ci
+CROSS JOIN query
+WHERE ci.embedding IS NOT NULL
+  AND length(ci.embedding) = length(query.vec)
+  AND ci.invariant_id <> 'ledger.conserved_total_supply'
+ORDER BY similarity DESC, ci.invariant_id ASC
 LIMIT 10;
 
--- 4. Hybrid SQL + vector query over mined_predicates matching Autogram variable hints.
--- Falls back to normalized_expr when raw_expression is stripped for copyleft repos.
+-- 4. Hybrid SQL + vector query: mined predicates that mention `balance` or `amount`,
+-- ranked by similarity to a canonical invariant's embedding (predicates and canonical
+-- invariants are embedded into the same space).
+-- Requires hydrated embeddings (see the header); returns zero rows without them.
+-- For repositories outside the permissive license allow-list `raw_expression` is NULL
+-- and `normalized_expr` is an identifier-abstracted shape; follow the permalink to read
+-- the source.
+WITH query AS (
+    SELECT embedding AS vec
+    FROM canonical_invariants
+    WHERE invariant_id = 'ledger.conserved_total_supply'
+      AND embedding IS NOT NULL
+)
 SELECT
     mp.predicate_id,
     mp.language,
@@ -58,17 +91,18 @@ SELECT
             || COALESCE('-L' || mp.line_end, '')
         ELSE r.url
     END AS permalink,
-    list_cosine_similarity(mp.embedding, [0.1, 0.2, 0.3]::FLOAT[]) AS similarity
+    list_cosine_similarity(mp.embedding, query.vec) AS similarity
 FROM mined_predicates AS mp
 JOIN repos AS r
     ON r.repo_id = mp.repo_id
+CROSS JOIN query
 WHERE mp.embedding IS NOT NULL
-  AND length(mp.embedding) = 3
+  AND length(mp.embedding) = length(query.vec)
   AND (
       list_contains(mp.variable_names, 'balance')
       OR list_contains(mp.variable_names, 'amount')
   )
-ORDER BY similarity DESC
+ORDER BY similarity DESC, mp.predicate_id ASC
 LIMIT 20;
 
 -- 5. Inspect empirical GitHub evidence supporting a canonical invariant.
@@ -96,7 +130,7 @@ JOIN mined_predicates AS mp
     ON mp.predicate_id = cm.predicate_id
 JOIN repos AS r
     ON r.repo_id = mp.repo_id
-WHERE ci.invariant_id = 'ledger.conserved_total_supply'
+WHERE ci.invariant_id = 'core.frame_isolation'
 ORDER BY cm.confidence DESC NULLS LAST;
 
 -- 6. Query Tier 2 unmapped empirical clusters (not yet promoted to canonical_invariants).
@@ -110,7 +144,8 @@ SELECT
 FROM v_agent_unmapped_clusters
 ORDER BY member_count DESC, cluster_id ASC;
 
--- 7. List Lean 4 symbol bindings for CI cross-validation.
+-- 7. List the Lean 4 symbol bindings. CI checks each one against the library: the
+-- symbol exists, has this `kind`, and depends only on Lean's standard axioms.
 SELECT
     lb.binding_id,
     lb.invariant_id,
