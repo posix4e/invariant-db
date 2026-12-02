@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class Repo(BaseModel):
@@ -22,18 +22,26 @@ class MinedPredicate(BaseModel):
 
     predicate_id: str
     repo_id: str
+    commit_sha: str | None = None
     file_path: str
     line_start: int | None = None
     line_end: int | None = None
     source_kind: str
     language: str
-    raw_expression: str
+    raw_expression: str | None = None
     normalized_expr: str | None = None
     context_snippet: str | None = None
     variable_names: list[str] = Field(default_factory=list)
     embedding_model: str | None = None
     embedding: list[float] | None = None
     mined_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def require_raw_or_normalized(self) -> "MinedPredicate":
+        """Ensure either `raw_expression` or `normalized_expr` is populated."""
+        if self.raw_expression is None and self.normalized_expr is None:
+            raise ValueError("Either raw_expression or normalized_expr must be provided.")
+        return self
 
 
 class InvariantCluster(BaseModel):

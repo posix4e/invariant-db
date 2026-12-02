@@ -1,6 +1,7 @@
 -- Canonical DuckDB schema for invariant-db.
--- Binary .duckdb files are excluded from git; rebuild locally from this DDL
--- and versioned JSONL/Parquet snapshots.
+-- Non-embedding tables are versioned in git (curated JSONL + compact mined Parquet);
+-- per-model float embedding Parquet artifacts live on GitHub Releases and hydrate
+-- the FLOAT[] columns locally. Binary .duckdb files are excluded from git.
 
 CREATE TABLE IF NOT EXISTS repos (
     repo_id VARCHAR PRIMARY KEY,
@@ -15,18 +16,24 @@ CREATE TABLE IF NOT EXISTS repos (
 CREATE TABLE IF NOT EXISTS mined_predicates (
     predicate_id VARCHAR PRIMARY KEY,
     repo_id VARCHAR NOT NULL REFERENCES repos(repo_id),
+    commit_sha VARCHAR,
     file_path VARCHAR NOT NULL,
     line_start INTEGER,
     line_end INTEGER,
     source_kind VARCHAR NOT NULL,
     language VARCHAR NOT NULL,
-    raw_expression VARCHAR NOT NULL,
+    -- Nullable so non-permissive (copyleft) repos can strip verbatim expressions
+    -- and context snippets while keeping normalized_expr, variable_names, and permalinks.
+    raw_expression VARCHAR,
     normalized_expr VARCHAR,
     context_snippet VARCHAR,
     variable_names VARCHAR[],
     embedding_model VARCHAR,
+    -- Kept model-agnostic as FLOAT[]; when scaling past ~50k rows, materialize a
+    -- fixed-dimension FLOAT[D] projection table indexed with DuckDB VSS (HNSW).
     embedding FLOAT[],
-    mined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    mined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CHECK (raw_expression IS NOT NULL OR normalized_expr IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS invariant_clusters (
@@ -80,6 +87,8 @@ CREATE TABLE IF NOT EXISTS lean_bindings (
     notes VARCHAR
 );
 
+-- Tier 1 agent catalog: curated canonical invariants with pre-aggregated
+-- empirical cluster support and CI-verified Lean 4 symbols.
 CREATE OR REPLACE VIEW v_agent_invariant_catalog AS
 WITH cluster_stats AS (
     SELECT
@@ -120,3 +129,21 @@ LEFT JOIN cluster_stats AS cs
     ON cs.invariant_id = ci.invariant_id
 LEFT JOIN lean_stats AS ls
     ON ls.invariant_id = ci.invariant_id;
+
+-- Tier 2 open empirical clusters: clusters not yet promoted/linked into
+-- canonical_invariants, directly queryable by agents as informal evidence.
+CREATE OR REPLACE VIEW v_agent_unmapped_clusters AS
+SELECT
+    ic.cluster_id,
+    ic.algorithm,
+    ic.label,
+    ic.summary,
+    ic.structural_hint,
+    ic.domain_hints,
+    ic.member_count,
+    ic.centroid,
+    ic.created_at
+FROM invariant_clusters AS ic
+LEFT JOIN invariant_cluster_links AS icl
+    ON icl.cluster_id = ic.cluster_id
+WHERE icl.cluster_id IS NULL;

@@ -3,50 +3,119 @@ Copyright (c) 2026 Alex Newman. All rights reserved.
 Released under MIT license as described in the file LICENSE.
 -/
 
+module
+
+@[expose] public section
+
 namespace InvariantDB.Core
 
+universe u v w
+
 /-- A labeled state transition system over `State` and action type `Act`. -/
-structure TransitionSystem (State : Type*) (Act : Type*) where
+structure TransitionSystem (State : Type u) (Act : Type v) where
   /-- Predicate characterizing valid initial states. -/
   init : State → Prop
   /-- Transition relation `step a s s'` from `s` to `s'` under action `a`. -/
   step : Act → State → State → Prop
 
 /-- States reachable from an initial state in zero or more steps. -/
-inductive Reachable {State Act : Type*} (ts : TransitionSystem State Act) : State → Prop
+inductive Reachable {State : Type u} {Act : Type v} (ts : TransitionSystem State Act) :
+    State → Prop
   | init {s : State} : ts.init s → Reachable ts s
   | step {a : Act} {s s' : State} : Reachable ts s → ts.step a s s' → Reachable ts s'
 
 /-- A state predicate `P` is an invariant if it holds on every reachable state. -/
-def IsInvariant {State Act : Type*} (ts : TransitionSystem State Act) (P : State → Prop) : Prop :=
-  ∀ s, ts.Reachable s → P s
+def IsInvariant {State : Type u} {Act : Type v} (ts : TransitionSystem State Act)
+    (P : State → Prop) : Prop :=
+  ∀ s, Reachable ts s → P s
 
 /-- A predicate `P` is inductive if it holds initially and is preserved by every step. -/
-structure IsInductive {State Act : Type*} (ts : TransitionSystem State Act) (P : State → Prop) :
-    Prop where
+structure IsInductive {State : Type u} {Act : Type v} (ts : TransitionSystem State Act)
+    (P : State → Prop) : Prop where
   init_holds : ∀ s, ts.init s → P s
   step_preserves : ∀ a s s', P s → ts.step a s s' → P s'
 
 /-- Every inductive predicate is an invariant. -/
-theorem IsInductive.isInvariant {State Act : Type*} {ts : TransitionSystem State Act}
-    {P : State → Prop} (hind : ts.IsInductive P) : ts.IsInvariant P := by
+theorem IsInductive.isInvariant {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    {P : State → Prop} (hind : IsInductive ts P) : IsInvariant ts P := by
   intro s hreach
   induction hreach with
   | init hs => exact hind.init_holds _ hs
   | step _ hstep ih => exact hind.step_preserves _ _ _ ih hstep
 
 /-- Conjunction of two inductive predicates is inductive. -/
-theorem IsInductive.and {State Act : Type*} {ts : TransitionSystem State Act}
-    {P Q : State → Prop} (hP : ts.IsInductive P) (hQ : ts.IsInductive Q) :
-    ts.IsInductive (fun s => P s ∧ Q s) where
+theorem IsInductive.and {State : Type u} {Act : Type v} {ts : TransitionSystem State Act}
+    {P Q : State → Prop} (hP : IsInductive ts P) (hQ : IsInductive ts Q) :
+    IsInductive ts (fun s => P s ∧ Q s) where
   init_holds s hs := ⟨hP.init_holds s hs, hQ.init_holds s hs⟩
   step_preserves a s s' hPQ hstep :=
     ⟨hP.step_preserves a s s' hPQ.1 hstep, hQ.step_preserves a s s' hPQ.2 hstep⟩
 
 /-- Prove a non-inductive invariant `P` by finding a stronger inductive predicate `Q`. -/
-theorem isInvariant_of_strengthening {State Act : Type*} {ts : TransitionSystem State Act}
-    {P Q : State → Prop} (hind : ts.IsInductive Q) (himpl : ∀ s, Q s → P s) :
-    ts.IsInvariant P :=
+theorem isInvariant_of_strengthening {State : Type u} {Act : Type v}
+    {ts : TransitionSystem State Act} {P Q : State → Prop}
+    (hind : IsInductive ts Q) (himpl : ∀ s, Q s → P s) :
+    IsInvariant ts P :=
   fun s hreach => himpl s (hind.isInvariant s hreach)
+
+/-- Deterministic partial transition system returning `Option State`. -/
+structure FuncSystem (State : Type u) (Act : Type v) where
+  /-- Predicate characterizing valid initial states. -/
+  init : State → Prop
+  /-- Deterministic step function; `none` represents a rejected/disabled action. -/
+  exec : State → Act → Option State
+
+/-- Embed a `FuncSystem` into a relational `TransitionSystem`. -/
+def FuncSystem.toTransitionSystem {State : Type u} {Act : Type v}
+    (fs : FuncSystem State Act) : TransitionSystem State Act where
+  init := fs.init
+  step a s s' := fs.exec s a = some s'
+
+/-- Prove inductiveness of a `FuncSystem` directly from its executable `exec` function. -/
+theorem FuncSystem.isInductive_of_exec {State : Type u} {Act : Type v}
+    (fs : FuncSystem State Act) {P : State → Prop}
+    (hinit : ∀ s, fs.init s → P s)
+    (hstep : ∀ s a s', P s → fs.exec s a = some s' → P s') :
+    IsInductive fs.toTransitionSystem P where
+  init_holds := hinit
+  step_preserves a s s' hs h := hstep s a s' hs h
+
+/-- Prove invariance of a `FuncSystem` directly from its executable `exec` function. -/
+theorem FuncSystem.isInvariant_of_exec {State : Type u} {Act : Type v}
+    (fs : FuncSystem State Act) {P : State → Prop}
+    (hinit : ∀ s, fs.init s → P s)
+    (hstep : ∀ s a s', P s → fs.exec s a = some s' → P s') :
+    IsInvariant fs.toTransitionSystem P :=
+  (fs.isInductive_of_exec hinit hstep).isInvariant
+
+/-- Deterministic transition system returning `Except Err State` for explicit failure reasons. -/
+structure ExceptSystem (State : Type u) (Act : Type v) (Err : Type w) where
+  /-- Predicate characterizing valid initial states. -/
+  init : State → Prop
+  /-- Executable step function returning either `Except.error e` or `Except.ok s'`. -/
+  exec : State → Act → Except Err State
+
+/-- Embed an `ExceptSystem` into a relational `TransitionSystem`. -/
+def ExceptSystem.toTransitionSystem {State : Type u} {Act : Type v} {Err : Type w}
+    (es : ExceptSystem State Act Err) : TransitionSystem State Act where
+  init := es.init
+  step a s s' := es.exec s a = Except.ok s'
+
+/-- Prove inductiveness of an `ExceptSystem` directly from `Except.ok` transitions. -/
+theorem ExceptSystem.isInductive_of_exec {State : Type u} {Act : Type v} {Err : Type w}
+    (es : ExceptSystem State Act Err) {P : State → Prop}
+    (hinit : ∀ s, es.init s → P s)
+    (hstep : ∀ s a s', P s → es.exec s a = Except.ok s' → P s') :
+    IsInductive es.toTransitionSystem P where
+  init_holds := hinit
+  step_preserves a s s' hs h := hstep s a s' hs h
+
+/-- Prove invariance of an `ExceptSystem` directly from `Except.ok` transitions. -/
+theorem ExceptSystem.isInvariant_of_exec {State : Type u} {Act : Type v} {Err : Type w}
+    (es : ExceptSystem State Act Err) {P : State → Prop}
+    (hinit : ∀ s, es.init s → P s)
+    (hstep : ∀ s a s', P s → es.exec s a = Except.ok s' → P s') :
+    IsInvariant es.toTransitionSystem P :=
+  (es.isInductive_of_exec hinit hstep).isInvariant
 
 end InvariantDB.Core
