@@ -2,6 +2,9 @@
 
 **Queryable database of mined software application invariants (DuckDB + embeddings) paired with a Mathlib-backed Lean 4 library of reusable invariant templates and domain bundles.**
 
+- **Interactive Progress & Catalog Explorer**: https://posix4e.github.io/invariant-db/
+- **Architecture & Decisions**: [`ARCHITECTURE.md`](ARCHITECTURE.md) · **Browse Catalog**: [`catalog/README.md`](catalog/README.md) · **Data Release**: [`v0.1.0`](https://github.com/posix4e/invariant-db/releases/tag/v0.1.0)
+
 `invariant-db` is built for both **human engineers** and **AI coding/verification agents**. It bridges the gap between empirical invariants written in real-world production software and machine-checked formal specifications in Lean 4.
 
 ---

@@ -13,8 +13,13 @@ import duckdb
 from invariant_miner.cluster_review import apply_cluster_labels, dump_clusters_for_review
 from invariant_miner.db import init_db
 from invariant_miner.exporter import export_catalog_clean, verify_catalog_up_to_date
-from invariant_miner.lean_check import check_canonical_coverage, generate_bindings_check
+from invariant_miner.lean_check import (
+    check_canonical_coverage,
+    extract_lean_snippet,
+    generate_bindings_check,
+)
 from invariant_miner.query import extract_code_signals, hybrid_query
+from invariant_miner.site_builder import build_site
 from invariant_miner.snapshots import export_snapshots, rebuild_db
 
 
@@ -85,24 +90,6 @@ def _lookup_domain(conn: duckdb.DuckDBPyConnection, domain: str) -> dict[str, An
     }
 
 
-def _extract_lean_snippet(lean_root: Path, module: str, symbol: str) -> str | None:
-    rel = Path(*module.split("."))
-    lean_file = lean_root / f"{rel}.lean"
-    if not lean_file.is_file():
-        return None
-    text = lean_file.read_text(encoding="utf-8")
-    short_sym = symbol.split(".")[-1]
-    lines = text.splitlines()
-    for idx, line in enumerate(lines):
-        if short_sym in line and any(
-            kw in line for kw in ("def ", "structure ", "theorem ", "lemma ", "inductive ")
-        ):
-            start = max(0, idx - 1)
-            end = min(len(lines), idx + 18)
-            return "\n".join(lines[start:end])
-    return None
-
-
 def _get_lean_template(
     conn: duckdb.DuckDBPyConnection,
     target: str,
@@ -144,7 +131,7 @@ def _get_lean_template(
                 "notes": notes,
                 "summary": summary,
                 "inductive_helpers": helpers or [],
-                "lean_snippet": _extract_lean_snippet(lean_root, mod, sym),
+                "lean_snippet": extract_lean_snippet(lean_root, mod, sym),
             }
         )
     return {"query": target, "templates": templates}
@@ -267,6 +254,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ac.add_argument("labels_json", help="Path to LLM-curated cluster labels JSON.")
 
+    bs = sub.add_parser(
+        "build-site",
+        parents=[json_parent],
+        help="Build static GitHub Pages bundle with deterministic DuckDB data.json.",
+    )
+    bs.add_argument("--out", default=str(root / "_site"), help="Output directory for site bundle.")
+    bs.add_argument("--web-dir", default=str(root / "web"), help="Static frontend source directory.")
+    bs.add_argument(
+        "--fixtures",
+        default=str(root / "benchmarks" / "fixtures.json"),
+        help="Optional recall benchmark fixtures path.",
+    )
+
     sub.add_parser("mcp", parents=[json_parent], help="Run JSON-RPC 2.0 stdio MCP server.")
     return parser
 
@@ -379,6 +379,18 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 rw_conn.close()
             _emit({"status": "applied", **stats}, args.json)
+            return 0
+
+        if args.command == "build-site":
+            stats = build_site(
+                conn,
+                out_dir=args.out,
+                web_dir=args.web_dir,
+                lean_dir=lean_dir,
+                data_dir=data_dir,
+                fixtures_path=args.fixtures,
+            )
+            _emit({"status": "built", **stats}, args.json)
             return 0
     finally:
         conn.close()

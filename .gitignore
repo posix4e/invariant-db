@@ -29,3 +29,4 @@ build/
 # OS / Editor
 .DS_Store
 .env
+_site/

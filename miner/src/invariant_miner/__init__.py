@@ -15,6 +15,7 @@ from invariant_miner.models import (
     Repo,
 )
 from invariant_miner.query import extract_code_signals, hybrid_query, materialize_vss_table
+from invariant_miner.site_builder import build_site, build_site_payload
 from invariant_miner.snapshots import export_snapshots, load_snapshots, rebuild_db
 
 __all__ = [
@@ -28,6 +29,8 @@ __all__ = [
     "MinedPredicate",
     "Repo",
     "apply_cluster_labels",
+    "build_site",
+    "build_site_payload",
     "check_canonical_coverage",
     "dump_clusters_for_review",
     "export_catalog_clean",

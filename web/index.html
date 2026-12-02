@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>invariant-db — Empirical Software Invariants &amp; Lean 4 Templates</title>
+  <meta
+    name="description"
+    content="Queryable DuckDB catalog of 10,040 mined software invariants paired with Mathlib-backed Lean 4 templates and domain bundles."
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#overview">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>invariant-db</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#value">Value</a>
+        <a href="#pipeline">Data Funnel</a>
+        <a href="#progress">Progress</a>
+        <a href="#explorer">Explorer</a>
+        <a href="#benchmark">Benchmark</a>
+        <a href="#quickstart">Quickstart</a>
+      </nav>
+      <div class="nav-actions">
+        <a
+          class="btn btn-ghost"
+          href="https://github.com/posix4e/invariant-db/releases/tag/v0.1.0"
+          target="_blank"
+          rel="noopener noreferrer"
+        >v0.1.0 Data</a>
+        <a
+          class="btn btn-primary"
+          href="https://github.com/posix4e/invariant-db"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section id="overview" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill-badge">M1–M4 Complete · 20/20 Issues Closed · Lean 4 v4.36.0 + Mathlib</div>
+          <h1>Empirical Software Invariants, Machine-Checked in Lean 4</h1>
+          <p class="lead">
+            Real codebases already encode hard-won safety properties in assertions, SQL constraints,
+            property tests, formal specs, and bug-fix diffs. <strong>invariant-db</strong> mines
+            them into a portable <strong>DuckDB</strong> catalog paired with reusable
+            <strong>Lean 4 + Mathlib</strong> templates—giving engineers and AI agents a verified
+            starting point instead of guessing specs from scratch.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#explorer">Explore 71 Invariant Concepts</a>
+            <a class="btn btn-secondary" href="#quickstart">Run CLI / MCP Locally</a>
+          </div>
+        </div>
+
+        <div class="hero-card" aria-label="Architecture preview">
+          <div class="code-window-header">
+            <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+            <span class="code-title">Agent Workflow: Code → Exceptions → Lean Proof</span>
+          </div>
+          <pre class="code-preview"><code><span class="c-muted">$ invariant-db query-by-code --code "require(balances[from] &gt;= amt)"</span>
+<span class="c-accent">→ Tier 1 Match:</span> ledger.conserved_total_supply <span class="c-green">(formalized)</span>
+<span class="c-accent">→ Common Exceptions:</span>
+  • mint/burn accounts in exempt set
+  • fee rounding dust in multi-currency splits
+<span class="c-accent">→ Lean 4 Binding:</span>
+  import InvariantDB.Domains.Ledger
+  #check @ClosedLedgerSpec.zero_net_supply</code></pre>
+        </div>
+      </div>
+
+      <div class="container kpi-strip" id="kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-value" id="kpi-predicates">—</div>
+          <div class="kpi-label">Mined Predicates</div>
+          <div class="kpi-sub" id="kpi-repos">Across — repos &amp; — languages</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value" id="kpi-concepts">—</div>
+          <div class="kpi-label">Queryable Concepts</div>
+          <div class="kpi-sub" id="kpi-concepts-sub">— formalized + — open Tier 2</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value" id="kpi-bindings">—</div>
+          <div class="kpi-label">CI-Verified Lean Symbols</div>
+          <div class="kpi-sub">0 sorrys across 7 domain modules</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value" id="kpi-recall">—</div>
+          <div class="kpi-label">Agent Recall@1</div>
+          <div class="kpi-sub" id="kpi-recall-sub">vs. — naive keyword baseline</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Value Proposition -->
+    <section id="value" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Why Pair Mined Invariants with Lean 4?</h2>
+          <p>
+            Formal verification usually stalls on two bottlenecks: figuring out <em>what</em>
+            invariants matter (plus their real-world exceptions) and writing inductive strengthening
+            lemmas from a blank file.
+          </p>
+        </div>
+        <div class="card-grid three-col">
+          <article class="info-card">
+            <h3>For Engineers &amp; PR Review</h3>
+            <p>
+              Browse domain-indexed checklists of <strong>When to Use</strong> signals and
+              <strong>Common Exceptions</strong> backed by real-world GitHub evidence—catching
+              missed guards (mint/burn exemptions, pending holds, non-zero address checks, replay
+              nonces) before bugs ship.
+            </p>
+          </article>
+          <article class="info-card">
+            <h3>For AI Coding &amp; Proof Agents</h3>
+            <p>
+              Query offline via <strong>CLI (JSON)</strong> or <strong>stdio MCP</strong> using
+              Autogram identifier signals + DuckDB BM25 (and optional cosine similarity)—with zero
+              LLM calls required at query time and <strong>1.000 Recall@1</strong> on our held-out suite.
+            </p>
+          </article>
+          <article class="info-card">
+            <h3>For Lean 4 Formalization</h3>
+            <p>
+              Start directly from Mathlib-backed templates in <code>InvariantDB.Core</code>
+              (relational <code>TransitionSystem</code> + deterministic <code>FuncSystem</code> /
+              <code>ExceptSystem</code>) and 7 domain modules—with every DB binding checked by
+              <code>BindingsCheck.lean</code> in CI.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Funnel & Corpus Breakdowns -->
+    <section id="pipeline" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>From Raw Code to Machine-Checked Templates</h2>
+          <p>
+            Every predicate goes through boilerplate filtering, literal canonicalization, HDBSCAN
+            semantic clustering, and LLM curation to separate real invariants from test-harness noise.
+          </p>
+        </div>
+
+        <div class="funnel-panel">
+          <svg
+            viewBox="0 0 960 220"
+            class="funnel-svg"
+            role="img"
+            aria-label="Three-tier invariant curation funnel"
+          >
+            <defs>
+              <linearGradient id="g1" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#3b82f6" />
+                <stop offset="100%" stop-color="#6366f1" />
+              </linearGradient>
+              <linearGradient id="g2" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#8b5cf6" />
+              </linearGradient>
+              <linearGradient id="g3" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+
+            <!-- Stage 1 -->
+            <rect x="12" y="28" width="215" height="154" rx="14" fill="#111827" stroke="#334155" />
+            <rect x="12" y="28" width="215" height="6" rx="3" fill="url(#g1)" />
+            <text x="28" y="64" fill="#94a3b8" font-size="12" font-weight="600">STAGE 1 · CORPUS</text>
+            <text id="svg-preds" x="28" y="102" fill="#f8fafc" font-size="30" font-weight="700">10,040</text>
+            <text x="28" y="128" fill="#cbd5e1" font-size="13">Mined Predicates</text>
+            <text id="svg-repos" x="28" y="156" fill="#64748b" font-size="12">57 repos · 12 languages</text>
+
+            <path d="M 235 105 L 263 105" stroke="#475569" stroke-width="2" marker-end="url(#arr)" />
+            <polygon points="261,99 271,105 261,111" fill="#64748b" />
+
+            <!-- Stage 2 -->
+            <rect x="275" y="28" width="225" height="154" rx="14" fill="#111827" stroke="#334155" />
+            <rect x="275" y="28" width="225" height="6" rx="3" fill="url(#g2)" />
+            <text x="291" y="64" fill="#94a3b8" font-size="12" font-weight="600">STAGE 2 · HDBSCAN + LLM</text>
+            <text id="svg-clusters" x="291" y="102" fill="#f8fafc" font-size="30" font-weight="700">251</text>
+            <text x="291" y="128" fill="#cbd5e1" font-size="13">Empirical Clusters</text>
+            <text id="svg-cluster-split" x="291" y="156" fill="#64748b" font-size="12">129 signal · 122 noise</text>
+
+            <path d="M 508 105 L 536 105" stroke="#475569" stroke-width="2" />
+            <polygon points="534,99 544,105 534,111" fill="#64748b" />
+
+            <!-- Stage 3 (split Tier 2 & Tier 1) -->
+            <rect x="548" y="16" width="195" height="84" rx="12" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.55" />
+            <text x="564" y="42" fill="#fbbf24" font-size="11" font-weight="700">TIER 2 · OPEN EVIDENCE</text>
+            <text id="svg-unmapped" x="564" y="72" fill="#f8fafc" font-size="24" font-weight="700">51</text>
+            <text x="610" y="71" fill="#cbd5e1" font-size="13">unmapped clusters</text>
+
+            <rect x="548" y="114" width="195" height="84" rx="12" fill="#0f172a" stroke="#6366f1" stroke-opacity="0.65" />
+            <text x="564" y="140" fill="#a5b4fc" font-size="11" font-weight="700">ALIGNED TO TIER 1</text>
+            <text id="svg-linked" x="564" y="170" fill="#f8fafc" font-size="24" font-weight="700">78</text>
+            <text x="610" y="169" fill="#cbd5e1" font-size="13">grounded clusters</text>
+
+            <path d="M 751 156 L 777 156" stroke="#10b981" stroke-width="2" />
+            <polygon points="775,150 785,156 775,162" fill="#10b981" />
+
+            <!-- Stage 4 -->
+            <rect x="789" y="28" width="159" height="154" rx="14" fill="#06221c" stroke="#10b981" stroke-opacity="0.7" />
+            <rect x="789" y="28" width="159" height="6" rx="3" fill="url(#g3)" />
+            <text x="805" y="64" fill="#6ee7b7" font-size="12" font-weight="600">TIER 1 · FORMAL</text>
+            <text id="svg-canon" x="805" y="102" fill="#f8fafc" font-size="30" font-weight="700">20</text>
+            <text x="805" y="128" fill="#d1fae5" font-size="13">Lean Invariants</text>
+            <text id="svg-bindings" x="805" y="156" fill="#6ee7b7" font-size="12">36 CI-verified syms</text>
+          </svg>
+        </div>
+
+        <div class="card-grid two-col chart-row">
+          <div class="info-card">
+            <h3>Mined Predicates by Source Kind</h3>
+            <div id="chart-source-kind" class="bar-chart"></div>
+          </div>
+          <div class="info-card">
+            <h3>Mined Predicates by Language</h3>
+            <div id="chart-language" class="bar-chart"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Progress & Roadmap -->
+    <section id="progress" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Delivery Progress (Milestones M1–M4)</h2>
+          <p>
+            All 4 roadmap milestones and all 20 tracking issues are complete and verified in CI,
+            followed by full LLM semantic curation across all 251 clusters.
+          </p>
+        </div>
+        <div id="milestones-grid" class="card-grid four-col"></div>
+
+        <div class="horizon-banner">
+          <div>
+            <h3>Top Newly Surfaced Tier 2 Categories Ready for Next-Wave Formalization</h3>
+            <p>
+              Quarantining 122 noisy test/syntax clusters exposed high-signal empirical patterns
+              not yet formalized in <code>InvariantDB.Domains</code>:
+              <strong>SafeMath / checked overflow guards</strong> (56),
+              <strong>Solidity reentrancy &amp; low-level call checks</strong> (60),
+              <strong>non-zero owner/receiver address checks</strong> (81 across clusters),
+              <strong>Verus <code>decreases</code> termination</strong> (59),
+              <strong>SEV-SNP attestation ABI offsets</strong> (42), and
+              <strong>secret / PII debug redaction</strong> (33).
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Catalog Explorer -->
+    <section id="explorer" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive Two-Tier Invariant Explorer</h2>
+          <p>
+            Filter between formalized Tier 1 Lean templates and open Tier 2 empirical clusters.
+            Click any card to inspect exceptions, inductive helpers, Lean 4 code, and GitHub evidence.
+          </p>
+        </div>
+
+        <div class="explorer-controls">
+          <div class="tier-tabs" role="tablist" aria-label="Catalog tier filter">
+            <button type="button" class="tab-btn active" data-tier="all">All (<span id="cnt-all">0</span>)</button>
+            <button type="button" class="tab-btn" data-tier="canonical">Tier 1: Formalized (<span id="cnt-t1">0</span>)</button>
+            <button type="button" class="tab-btn" data-tier="empirical_cluster">Tier 2: Open Clusters (<span id="cnt-t2">0</span>)</button>
+          </div>
+          <div class="filter-inputs">
+            <select id="filter-domain" aria-label="Filter by domain">
+              <option value="">All Domains</option>
+            </select>
+            <select id="filter-pattern" aria-label="Filter by structural pattern">
+              <option value="">All Patterns</option>
+            </select>
+            <input
+              id="filter-search"
+              type="search"
+              placeholder="Search name, variables, exceptions, Lean symbol..."
+              aria-label="Search invariants"
+            />
+          </div>
+        </div>
+
+        <div id="explorer-meta" class="explorer-meta"></div>
+        <div id="explorer-grid" class="explorer-grid"></div>
+      </div>
+    </section>
+
+    <!-- Recall Benchmark -->
+    <section id="benchmark" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Agent Invariant-Suggestion Recall Benchmark</h2>
+          <p id="bench-subtitle">
+            Evaluated on held-out multi-domain code, SQL DDL, and formal spec tasks disjoint from
+            <code>data/mined/</code>.
+          </p>
+        </div>
+        <div class="card-grid two-col">
+          <div class="info-card">
+            <h3>Retrieval Accuracy Across Methods</h3>
+            <div id="chart-benchmark" class="bar-chart"></div>
+          </div>
+          <div class="info-card">
+            <h3>Why Hybrid Local-First Wins</h3>
+            <ul class="bullet-list">
+              <li>
+                <strong>Autogram Identifier Signals</strong> split <code>snake_case</code> and
+                <code>camelCase</code> names (<code>from_balance</code>, <code>tenant_id</code>,
+                <code>min_out</code>) into domain cues automatically.
+              </li>
+              <li>
+                <strong>BM25 Over Structured Cards</strong> matches trigger phrases
+                (<code>when_to_use</code>), exceptions, and inductive helpers without any API key.
+              </li>
+              <li>
+                <strong>Optional LSA-128 / VSS Dense Vectors</strong> preserve 100% Recall@1 and
+                deliver <strong>100% Exception &amp; Helper Hit@3</strong> when embeddings are loaded.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quickstart -->
+    <section id="quickstart" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Quickstart for Humans &amp; Agents</h2>
+          <p>Everything in <code>data/</code> and <code>lean/</code> works offline after cloning.</p>
+        </div>
+        <div class="card-grid three-col">
+          <div class="info-card">
+            <h3>1. Query via CLI</h3>
+            <pre class="cmd-block"><code>git clone https://github.com/posix4e/invariant-db.git
+cd invariant-db
+pip install -e "./miner"
+invariant-db query-by-code \
+  --code "require(balance &gt;= amount)" --json</code></pre>
+          </div>
+          <div class="info-card">
+            <h3>2. Connect via MCP</h3>
+            <pre class="cmd-block"><code># Launch stdio JSON-RPC 2.0 server
+invariant-db mcp
+
+# Exposed tools:
+# • query_by_code   • lookup_domain
+# • get_lean_template • list_exceptions</code></pre>
+          </div>
+          <div class="info-card">
+            <h3>3. Build Lean 4 Library</h3>
+            <pre class="cmd-block"><code>cd lean
+lake exe cache get
+lake build
+# Cross-check DB bindings:
+lake env lean InvariantDB/Generated/BindingsCheck.lean</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>MIT Licensed · Built from live DuckDB snapshots &amp; Lean 4 v4.36.0</span>
+      <span>
+        <a href="https://github.com/posix4e/invariant-db" target="_blank" rel="noopener noreferrer">Repository</a>
+        ·
+        <a href="https://github.com/posix4e/invariant-db/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Release v0.1.0</a>
+        ·
+        <a href="https://github.com/posix4e/invariant-db/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture</a>
+      </span>
+    </div>
+  </footer>
+
+  <!-- Detail Modal -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-panel">
+      <button type="button" class="modal-close" id="modal-close" aria-label="Close detail">&times;</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

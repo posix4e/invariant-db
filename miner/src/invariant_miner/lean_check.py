@@ -49,3 +49,22 @@ def check_canonical_coverage(conn: duckdb.DuckDBPyConnection) -> list[str]:
         """
     ).fetchall()
     return [row[0] for row in rows]
+
+
+def extract_lean_snippet(lean_root: Path, module: str, symbol: str) -> str | None:
+    """Extract a concise Lean 4 declaration snippet for `module.symbol`."""
+    rel = Path(*module.split("."))
+    lean_file = lean_root / f"{rel}.lean"
+    if not lean_file.is_file():
+        return None
+    text = lean_file.read_text(encoding="utf-8")
+    short_sym = symbol.split(".")[-1]
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if short_sym in line and any(
+            kw in line for kw in ("def ", "structure ", "theorem ", "lemma ", "inductive ")
+        ):
+            start = max(0, idx - 1)
+            end = min(len(lines), idx + 18)
+            return "\n".join(lines[start:end])
+    return None
