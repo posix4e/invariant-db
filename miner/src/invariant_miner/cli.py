@@ -363,7 +363,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Rank catalog items for a snippet given with exactly one of --code, --file or '-' "
             "(stdin). Ranking is lexical: identifier tokens, a concept lexicon and BM25. "
             "Scores are comparable across queries of any length; `no_confident_match` is "
-            "true when no hit reaches `confidence_threshold`."
+            "true when no hit is `confident`. A canonical hit is confident from "
+            "`confidence_threshold`; a Tier 2 cluster hit needs a higher score."
         ),
     )
     q.add_argument("stdin", nargs="?", choices=["-"], default=None, metavar="-",

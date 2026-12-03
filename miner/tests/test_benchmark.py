@@ -10,11 +10,13 @@ from benchmarks.eval_recall import (
     LONG_NEGATIVE_LENGTHS,
     LONG_NEGATIVE_SPLIT,
     METHODS,
+    SINGLE_THRESHOLD,
+    WITH_CLUSTERS,
     evaluate,
     render_results_markdown,
 )
 
-from invariant_miner.query import CONFIDENCE_THRESHOLD
+from invariant_miner.query import CLUSTER_CONFIDENCE_THRESHOLD, CONFIDENCE_THRESHOLD
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "benchmarks" / "fixtures.json"
@@ -85,6 +87,7 @@ def test_report_structure(report) -> None:
     assert set(report["splits"]) == {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT}
     assert report["num_tasks"] == sum(s["num_tasks"] for s in report["splits"].values())
     assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
+    assert report["cluster_confidence_threshold"] == CLUSTER_CONFIDENCE_THRESHOLD
     for split in ("lexical", "paraphrase"):
         entry = report["splits"][split]
         assert set(entry["methods"]) == set(METHODS)
@@ -198,6 +201,79 @@ def test_confidence_on_unrelated_code_does_not_rise_with_query_length(report) ->
     assert raw[-1] >= 0.5 and raw[-1] > raw[0] + 0.3, raw
 
 
+def test_with_clusters_false_positive_rate_stays_bounded(report) -> None:
+    """The CLI/MCP default also ranks Tier 2 clusters and must be as rarely wrong on negatives.
+
+    Bounds, with the values measured when this was written in brackets:
+
+    * short negatives: at most twice the calibration target, as for the canonical tier
+      [0.050; 0.125 with one threshold for both tiers];
+    * every query length of the long negatives: at most twice the target
+      [0.025, 0.025, 0.025, 0.050; 0.100, 0.062, 0.075, 0.100 with one threshold];
+    * all long-negative windows together: at most the target itself, which a few hundred
+      queries can resolve where 20 cannot [0.027; 0.087 with one threshold].
+
+    The Tier 2 threshold is calibrated on the short negatives only, so the long split is a
+    check that it transfers. Adding the clusters can only add confident queries.
+    """
+    negative = report["splits"]["negative"]
+    canonical = negative["methods"]["hybrid"]
+    with_clusters = negative["methods"][WITH_CLUSTERS]
+    assert with_clusters["num_tasks"] == canonical["num_tasks"] >= 20
+    assert canonical["false_positives"] <= with_clusters["false_positives"]
+    assert with_clusters["false_positive_rate"] <= 2 * CALIBRATION_MAX_FPR, with_clusters
+
+    long_neg = report["splits"][LONG_NEGATIVE_SPLIT]
+    windows = false_positives = single = 0
+    for length in LONG_NEGATIVE_LENGTHS:
+        entry = long_neg["by_length"][str(length)]
+        at_length = entry["methods"][WITH_CLUSTERS]
+        assert at_length["num_tasks"] == entry["windows"]
+        assert entry["methods"]["hybrid"]["false_positives"] <= at_length["false_positives"]
+        assert at_length["false_positive_rate"] <= 2 * CALIBRATION_MAX_FPR, (length, at_length)
+        windows += entry["windows"]
+        false_positives += at_length["false_positives"]
+        single += entry[SINGLE_THRESHOLD]["false_positives"]
+    assert windows == long_neg["windows"] >= 200
+    assert false_positives <= CALIBRATION_MAX_FPR * windows, (false_positives, windows)
+
+    # The stricter Tier 2 threshold is what buys this. With one threshold for both tiers
+    # the same rankings break both bounds: the splits detect the defect.
+    assert negative[SINGLE_THRESHOLD]["false_positive_rate"] > 2 * CALIBRATION_MAX_FPR
+    assert single > CALIBRATION_MAX_FPR * windows, (single, windows)
+    assert negative[SINGLE_THRESHOLD]["false_positives"] > with_clusters["false_positives"]
+
+    calibration = report["calibration"]["clusters"]
+    assert calibration["threshold_in_use"] == CLUSTER_CONFIDENCE_THRESHOLD
+    assert calibration["negatives"] == canonical["num_tasks"]
+    assert calibration["clusters"] == report["corpus"]["unmapped_clusters"]
+    assert calibration["canonical_false_positives"] == canonical["false_positives"]
+    # A cluster never has a lower bar than a canonical card, and the compiled threshold
+    # may be stricter than the rule suggests, never much looser.
+    assert CLUSTER_CONFIDENCE_THRESHOLD >= CONFIDENCE_THRESHOLD
+    assert calibration["suggested_threshold"] is not None
+    assert CLUSTER_CONFIDENCE_THRESHOLD >= calibration["suggested_threshold"] - 0.05
+
+
+def test_tier2_threshold_changes_confidence_only_and_its_cost_is_reported(report) -> None:
+    """Ranks are untouched; the price is paid in positives answered through a cluster alone."""
+    for split in ("lexical", "paraphrase"):
+        entry = report["splits"][split]
+        now, single = entry["methods"][WITH_CLUSTERS], entry[SINGLE_THRESHOLD]
+        for metric in ("recall@1", "recall@3", "recall@5", "mrr"):
+            assert now[metric] == single[metric], (split, metric)
+        # A stricter bar can only remove answers, and never below what the canonical tier
+        # answers on its own; it cannot remove a correct rank-1 answer, which is canonical.
+        assert entry["methods"]["hybrid"]["answered"] <= now["answered"] <= single["answered"]
+        assert now["answered_correct@1"] == single["answered_correct@1"]
+        abstention = report["abstention"][f"{split}_vs_negative"]
+        assert abstention[WITH_CLUSTERS]["recall"] >= abstention[SINGLE_THRESHOLD]["recall"]
+        assert abstention[WITH_CLUSTERS]["recall"] >= 1 - 2 * CALIBRATION_MAX_FPR
+    # The paraphrase split keeps a usable share of confident answers with clusters included.
+    paraphrase = report["splits"]["paraphrase"]["methods"][WITH_CLUSTERS]
+    assert paraphrase["answered"] >= 0.45  # [0.556]
+
+
 def test_long_negative_windows_are_reported_per_fixture(report) -> None:
     rows = [fx for fx in report["fixtures"] if fx["split"] == LONG_NEGATIVE_SPLIT]
     assert len(rows) == report["splits"][LONG_NEGATIVE_SPLIT]["num_tasks"]
@@ -208,6 +284,11 @@ def test_long_negative_windows_are_reported_per_fixture(report) -> None:
             assert set(window["answered"]) == {"hybrid", "hybrid_with_clusters"}
             assert window["answered"]["hybrid"] == (
                 window["top_score"]["hybrid"] >= CONFIDENCE_THRESHOLD
+            )
+            # One threshold for both tiers can only call more windows confident.
+            assert window[SINGLE_THRESHOLD] >= window["answered"][WITH_CLUSTERS]
+            assert window[SINGLE_THRESHOLD] == (
+                window["top_score"][WITH_CLUSTERS] >= CONFIDENCE_THRESHOLD
             )
 
 
@@ -237,6 +318,9 @@ def test_results_md_is_generated_and_states_its_limits(report) -> None:
         assert heading in text
     assert "without length normalisation" in flat
     assert "There is no long positive split" in flat
+    assert "CLUSTER_CONFIDENCE_THRESHOLD" in text
+    assert f"{CONFIDENCE_THRESHOLD} for both tiers" in flat
+    assert "No fixture is labelled with a Tier 2 cluster" in flat
 
     # The committed file must be the renderer's output. Numbers move with the data, so the
     # comparison masks them; `eval_recall.py --check-results` does the exact comparison.

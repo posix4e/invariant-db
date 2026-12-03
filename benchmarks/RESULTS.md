@@ -76,34 +76,42 @@ written; the gap between the rows is the lexicon's fit to queries its author saw
 | `auditor` | 24 | 7% | 0.833 (0.64–0.93) | 0.917 | 0.917 | 0.167 | 0.042 |
 | `independent` | 48 | 8% | 0.604 (0.46–0.73) | 0.854 | 0.917 | 0.229 | 0.167 |
 
-## Abstention: the `negative` split and the confidence threshold
+## Abstention: the `negative` split and the confidence thresholds
 
-Every hit carries a `score` in [0, 1) that is a fixed function of its BM25 evidence and of the size of the query: above a reference size the evidence is divided by the square root of the query's relative size, which leaves the lexical ranking as it was (see "Query length" below). A hit is `confident` when its score reaches **0.5**. When no returned hit is confident the tool reports `no_confident_match: true`; the hits it still lists are leads.
+Every hit carries a `score` in [0, 1) that is a fixed function of its BM25 evidence and of the size of the query: above a reference size the evidence is divided by the square root of the query's relative size, which leaves the lexical ranking as it was (see "Query length" below). A canonical hit is `confident` when its score reaches **0.5**, a Tier 2 cluster hit when it reaches **0.59**. When no returned hit is confident the tool reports `no_confident_match: true`; the hits it still lists are leads.
 
-How the threshold was chosen: the lowest two-decimal score at which at most 5% of the negative split still gets a canonical hit at or above it (40 fixtures). On this run that rule gives 0.47; the value compiled into `invariant_miner.query.CONFIDENCE_THRESHOLD` is 0.5. This is an in-sample choice. Choosing the threshold without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. The compiled value is never looser than the rule and may be stricter; the `negative_long` split is not used to choose it.
+How the canonical threshold was chosen: the lowest two-decimal score at which at most 5% of the negative split still gets a canonical hit at or above it (40 fixtures). On this run that rule gives 0.47; the value compiled into `invariant_miner.query.CONFIDENCE_THRESHOLD` is 0.5. This is an in-sample choice. Choosing the threshold without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. The compiled value is never looser than the rule and may be stricter; the `negative_long` split is not used to choose it.
 
 An earlier threshold of 0.4 was fixed from the 16 `maintainer` and `auditor` negatives alone. With the current scoring it gives 0 false positives on those and 6 on the 24 `independent` negatives, which were read only afterwards. A threshold calibrated on a handful of negatives does not transfer; expect the current one to be optimistic too.
 
-False positives at 0.5 (a confident hit on code with no applicable invariant):
+Tier 2 has a stricter threshold because of how many clusters there are. The default query path (CLI and MCP) ranks the 167 unmapped clusters together with the 20 canonical cards, and `no_confident_match` depends on the best score among all of them. The best of that many incidental scores is higher than the best of the canonical cards alone, so with one threshold for both tiers the default path was confident on unrelated code more often than the canonical tier; the "0.5 for both tiers" columns below show by how much.
 
-| Negatives | Canonical tier: false positives (rate, 95% CI) | With Tier 2 clusters: false positives (rate, 95% CI) |
-| --- | ---: | ---: |
-| `auditor` | 0 of 4 (0.000, 0.00–0.49) | 0 of 4 (0.000, 0.00–0.49) |
-| `independent` | 1 of 24 (0.042, 0.01–0.20) | 4 of 24 (0.167, 0.07–0.36) |
-| `maintainer` | 0 of 12 (0.000, 0.00–0.24) | 1 of 12 (0.083, 0.01–0.35) |
-| all | 1 of 40 (0.025, 0.00–0.13) | 5 of 40 (0.125, 0.05–0.26) |
+How the Tier 2 threshold was chosen: the lowest two-decimal score, not below the canonical threshold, at which at most 5% of the negative split gets a confident hit from either tier while canonical hits keep the canonical threshold (40 fixtures, 1 of which the canonical tier already gets wrong). On this run that rule gives 0.59; the value compiled into `invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` is 0.59. Choosing it without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. It changes the `confident` flag of cluster hits and nothing else: scores and ranks are the same with either threshold. Like the canonical threshold it is an in-sample choice, and it depends on the number of clusters, so it has to be rechecked when the mined data is regenerated.
 
-What the threshold costs on positives, and the precision and recall of abstention
+False positives (a confident hit on code with no applicable invariant) at 0.5 for canonical hits and 0.59 for Tier 2 hits:
+
+| Negatives | Canonical tier: false positives (rate, 95% CI) | With Tier 2 clusters: false positives (rate, 95% CI) | With Tier 2 clusters, 0.5 for both tiers |
+| --- | ---: | ---: | ---: |
+| `auditor` | 0 of 4 (0.000, 0.00–0.49) | 0 of 4 (0.000, 0.00–0.49) | 0 of 4 (0.000, 0.00–0.49) |
+| `independent` | 1 of 24 (0.042, 0.01–0.20) | 2 of 24 (0.083, 0.02–0.26) | 4 of 24 (0.167, 0.07–0.36) |
+| `maintainer` | 0 of 12 (0.000, 0.00–0.24) | 0 of 12 (0.000, 0.00–0.24) | 1 of 12 (0.083, 0.01–0.35) |
+| all | 1 of 40 (0.025, 0.00–0.13) | 2 of 40 (0.050, 0.01–0.17) | 5 of 40 (0.125, 0.05–0.26) |
+
+What the thresholds cost on positives, and the precision and recall of abstention
 (abstaining is correct only on negatives):
 
 | Positives | Tier | Positives answered | Answered and correct at rank 1 | Precision of a confident top hit | Abstention precision | Abstention recall |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `lexical` | canonical | 1.000 | 0.944 | 0.895 | 1.000 | 0.975 |
-| `lexical` | canonical + Tier 2 | 1.000 | 0.944 | 0.739 | 1.000 | 0.875 |
+| `lexical` | canonical + Tier 2 | 1.000 | 0.944 | 0.850 | 1.000 | 0.950 |
+| `lexical` | canonical + Tier 2, 0.5 for both tiers | 1.000 | 0.944 | 0.739 | 1.000 | 0.875 |
 | `paraphrase` | canonical | 0.556 | 0.472 | 0.829 | 0.549 | 0.975 |
-| `paraphrase` | canonical + Tier 2 | 0.639 | 0.431 | 0.608 | 0.574 | 0.875 |
+| `paraphrase` | canonical + Tier 2 | 0.556 | 0.431 | 0.738 | 0.543 | 0.950 |
+| `paraphrase` | canonical + Tier 2, 0.5 for both tiers | 0.639 | 0.431 | 0.608 | 0.574 | 0.875 |
 
-"Positives answered" is the share of positive fixtures on which the tool did not abstain. "Precision of a confident top hit" counts, over the positives of that split plus all negatives, how often a confident rank-1 hit is an expected invariant.
+"Positives answered" is the share of positive fixtures on which the tool did not abstain. "Precision of a confident top hit" counts, over the positives of that split plus all negatives, how often a query with a confident hit has an expected invariant at rank 1.
+
+The "0.5 for both tiers" rows are the same rankings with cluster hits held to the canonical threshold. Against them, the Tier 2 threshold removes answers that rested on a cluster alone. It cannot change "answered and correct at rank 1" here: every expected answer is a canonical invariant, and where a cluster was the only confident hit it was also the top hit. What the threshold costs on code that a cluster does describe is not measured by this benchmark (see "Limits").
 
 Other thresholds, canonical tier (counts of fixtures):
 
@@ -121,17 +129,17 @@ Other thresholds, canonical tier (counts of fixtures):
 
 BM25 evidence is a sum over the query's terms, so a longer query collects more of it whether or not a card applies. The ranker corrects for this (`QUERY_SIZE_REFERENCE` in `invariant_miner/query.py`); this split checks the result. It holds 20 source files (c, go, java, javascript, kotlin, python, ruby, rust, typescript) on subjects no card covers. The first 200 lines of each file are cut into consecutive windows of each length below, so every row covers the same text and only the amount of text per query differs.
 
-Confident hits at 0.5 on unrelated code, by query length (count, rate, 95% CI):
+Confident hits on unrelated code at 0.5 for canonical hits and 0.59 for Tier 2 hits, by query length (count, rate, 95% CI):
 
-| Lines per query | Queries | Distinct identifier tokens (median) | Canonical tier | With Tier 2 clusters | Canonical tier, without length normalisation |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| `negative` split (one statement) | 40 | n/a | 1 of 40 (0.025, 0.00–0.13) | 5 of 40 (0.125, 0.05–0.26) | n/a |
-| 25 | 160 | 47 | 3 of 160 (0.019, 0.01–0.05) | 16 of 160 (0.100, 0.06–0.16) | 93 of 160 (0.581, 0.50–0.65) |
-| 50 | 80 | 82 | 2 of 80 (0.025, 0.01–0.09) | 5 of 80 (0.062, 0.03–0.14) | 72 of 80 (0.900, 0.81–0.95) |
-| 100 | 40 | 137 | 1 of 40 (0.025, 0.00–0.13) | 3 of 40 (0.075, 0.03–0.20) | 40 of 40 (1.000, 0.91–1.00) |
-| 200 | 20 | 217 | 1 of 20 (0.050, 0.01–0.24) | 2 of 20 (0.100, 0.03–0.30) | 20 of 20 (1.000, 0.84–1.00) |
+| Lines per query | Queries | Distinct identifier tokens (median) | Canonical tier | With Tier 2 clusters | With Tier 2 clusters, 0.5 for both tiers | Canonical tier, without length normalisation |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `negative` split (one statement) | 40 | n/a | 1 of 40 (0.025, 0.00–0.13) | 2 of 40 (0.050, 0.01–0.17) | 5 of 40 (0.125, 0.05–0.26) | n/a |
+| 25 | 160 | 47 | 3 of 160 (0.019, 0.01–0.05) | 4 of 160 (0.025, 0.01–0.06) | 16 of 160 (0.100, 0.06–0.16) | 93 of 160 (0.581, 0.50–0.65) |
+| 50 | 80 | 82 | 2 of 80 (0.025, 0.01–0.09) | 2 of 80 (0.025, 0.01–0.09) | 5 of 80 (0.062, 0.03–0.14) | 72 of 80 (0.900, 0.81–0.95) |
+| 100 | 40 | 137 | 1 of 40 (0.025, 0.00–0.13) | 1 of 40 (0.025, 0.00–0.13) | 3 of 40 (0.075, 0.03–0.20) | 40 of 40 (1.000, 0.91–1.00) |
+| 200 | 20 | 217 | 1 of 20 (0.050, 0.01–0.24) | 1 of 20 (0.050, 0.01–0.24) | 2 of 20 (0.100, 0.03–0.30) | 20 of 20 (1.000, 0.84–1.00) |
 
-The last column applies the same threshold to the raw `bm25_score` of the same top hit, which is what the ranker did before it normalised for length: it shows the defect, and that this split detects it. The threshold was calibrated on the `negative` split only, so the normalised columns are a check of that threshold on longer queries, not a fit to them.
+The last two columns are what the ranker did before two corrections, kept to show each defect and that this split detects it. The last applies the canonical threshold to the raw `bm25_score` of the same top hit, without length normalisation. The one before it holds cluster hits to the canonical threshold instead of their own. Both thresholds were calibrated on the `negative` split only, so the two columns of current results are a check of those thresholds on longer queries, not a fit to them.
 
 ## Limits of this benchmark
 
@@ -147,6 +155,13 @@ The last column applies the same threshold to the raw `bm25_score` of the same t
   fixtures were not, but their author had read the cards, and the confidence
   threshold was later re-chosen with the `independent` negatives included.
 - Rows that include Tier 2 clusters depend on the mined data and its cluster labels.
+- No fixture is labelled with a Tier 2 cluster. The with-clusters rows show how often
+  clusters displace or add to canonical answers, not how often a cluster is the right
+  answer, so they cannot show how many correct cluster matches the stricter Tier 2
+  threshold turns into leads. Nor are the negatives checked against the clusters:
+  a cluster can describe a check generic enough (a string is not blank, a split has
+  the expected number of parts) to be a fair description of a negative, and such a
+  hit is counted here as a false positive all the same.
 - No pretrained embedding model has been evaluated.
 
 ## Reproduce

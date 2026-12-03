@@ -22,6 +22,7 @@ from typing import Any
 from invariant_miner.embeddings import LocalLSAEmbeddingProvider
 from invariant_miner.normalizer import build_invariant_card
 from invariant_miner.query import (
+    CLUSTER_CONFIDENCE_THRESHOLD,
     CONFIDENCE_THRESHOLD,
     SCORE_HALF_SATURATION,
     card_texts,
@@ -45,6 +46,10 @@ LSA_REQUESTED_DIM = 128
 # Calibration rule for `invariant_miner.query.CONFIDENCE_THRESHOLD`: the lowest two-decimal
 # score at which at most this share of the negative split still gets a canonical hit.
 CALIBRATION_MAX_FPR = 0.05
+# `invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` follows the same rule applied to the
+# default query path, which ranks the Tier 2 clusters too: the lowest two-decimal score, not
+# below the canonical threshold, at which at most this share of the negative split gets a
+# confident hit from either tier while canonical hits keep the canonical threshold.
 # The threshold first fixed from the `DEVELOPMENT_SOURCES` negatives alone, before the
 # `independent` fixtures were read. Kept so the report can show how badly it generalised.
 FIRST_THRESHOLD = 0.4
@@ -62,6 +67,12 @@ METHODS: dict[str, str] = {
 }
 # Methods that produce the `confident` flag the CLI and MCP server expose.
 CONFIDENCE_METHODS = ("hybrid", "hybrid_with_clusters")
+WITH_CLUSTERS = "hybrid_with_clusters"
+# Report key for the with-clusters method re-scored with one threshold for both tiers
+# (cluster hits held to the canonical threshold), which is what the ranker did before
+# Tier 2 had a threshold of its own. Reported next to the real numbers so that the effect
+# and the cost of the Tier 2 threshold stay visible.
+SINGLE_THRESHOLD = "single_threshold"
 
 SPLIT_NOTES: dict[str, str] = {
     "lexical": (
@@ -282,11 +293,29 @@ def _rate_summary(flags: list[bool]) -> dict[str, Any]:
     }
 
 
+def _tier_best(hits: list[dict[str, Any]]) -> dict[str, float]:
+    """Best score per tier among the returned hits (0.0 for a tier with none)."""
+    best = {"canonical": 0.0, "empirical_cluster": 0.0}
+    for hit in hits:
+        best[hit["tier"]] = max(best.get(hit["tier"], 0.0), hit["score"])
+    return best
+
+
+def _single_threshold_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows as they would be answered with one threshold for both tiers."""
+    return [
+        {**r, "answered": {**r["answered"], WITH_CLUSTERS: r[SINGLE_THRESHOLD]}}
+        for r in rows
+    ]
+
+
 def _long_negative_rows(conn: Any, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per (file, length, window) of the long-negative split.
 
     `unnormalised` is what the same top hit would have been called without the ranker's
-    length normalisation: the squash applied to its raw `bm25_score`.
+    length normalisation: the squash applied to its raw `bm25_score`. `single_threshold`
+    is whether the with-clusters query would be confident if cluster hits were held to
+    the canonical threshold.
     """
     span = max(LONG_NEGATIVE_LENGTHS)
     rows: list[dict[str, Any]] = []
@@ -321,6 +350,10 @@ def _long_negative_rows(conn: Any, tasks: list[dict[str, Any]]) -> list[dict[str
                     row["unnormalised"][method] = (
                         raw / (raw + SCORE_HALF_SATURATION) >= CONFIDENCE_THRESHOLD
                     )
+                    if method == WITH_CLUSTERS:
+                        row[SINGLE_THRESHOLD] = any(
+                            h["score"] >= CONFIDENCE_THRESHOLD for h in hits
+                        )
                 rows.append(row)
     return rows
 
@@ -335,6 +368,7 @@ def _long_negative_summary(
             "windows": len(at),
             "median_tokens": _median([r["tokens"] for r in at]),
             "methods": {m: _negative_summary(at, m) for m in CONFIDENCE_METHODS},
+            SINGLE_THRESHOLD: _rate_summary([r[SINGLE_THRESHOLD] for r in at]),
             "unnormalised": {
                 m: _rate_summary([r["unnormalised"][m] for r in at])
                 for m in CONFIDENCE_METHODS
@@ -382,15 +416,90 @@ def _abstention(
     }
 
 
+def _threshold_leaving(scores: list[float], allowed: int) -> float:
+    """Lowest two-decimal threshold that leaves at most `allowed` of `scores` at or above it."""
+    ranked = sorted(scores, reverse=True)
+    if allowed >= len(ranked):
+        return 0.0
+    return round(math.floor(ranked[allowed] * 100 + 1e-9) / 100 + 0.01, 2)
+
+
 def _threshold_for(scores: list[float], max_fpr: float) -> float:
     """Lowest two-decimal threshold that leaves at most `max_fpr` of `scores` at or above it."""
     if not scores:
         return 0.0
-    ranked = sorted(scores, reverse=True)
-    allowed = math.floor(max_fpr * len(ranked) + 1e-9)
-    if allowed >= len(ranked):
-        return 0.0
-    return round(math.floor(ranked[allowed] * 100 + 1e-9) / 100 + 0.01, 2)
+    return _threshold_leaving(scores, math.floor(max_fpr * len(scores) + 1e-9))
+
+
+def _cluster_threshold_for(
+    tier_best: list[dict[str, float]], max_fpr: float
+) -> float | None:
+    """The calibration rule for the Tier 2 threshold, on per-negative best scores per tier.
+
+    Negatives the canonical tier already gets wrong at `CONFIDENCE_THRESHOLD` use up part
+    of the allowance of `max_fpr`; the result is the lowest two-decimal cluster threshold,
+    not below the canonical one, that keeps the rest within what is left. `None` when the
+    canonical tier alone exceeds the allowance, so that no cluster threshold can meet it.
+    """
+    canonical_wrong = sum(
+        1 for best in tier_best if best["canonical"] >= CONFIDENCE_THRESHOLD
+    )
+    allowed = math.floor(max_fpr * len(tier_best) + 1e-9) - canonical_wrong
+    if allowed < 0:
+        return None
+    rest = [
+        best["empirical_cluster"]
+        for best in tier_best
+        if best["canonical"] < CONFIDENCE_THRESHOLD
+    ]
+    return max(CONFIDENCE_THRESHOLD, _threshold_leaving(rest, allowed))
+
+
+def _cluster_calibration(
+    negatives: list[dict[str, Any]], n_clusters: int
+) -> dict[str, Any]:
+    """Recompute the Tier 2 threshold by its rule and say how it holds out of sample."""
+    tier_best = [r["tier_best"] for r in negatives]
+
+    def confident(best: dict[str, float], cluster_threshold: float | None) -> bool:
+        if best["canonical"] >= CONFIDENCE_THRESHOLD:
+            return True
+        return (
+            cluster_threshold is not None
+            and best["empirical_cluster"] >= cluster_threshold
+        )
+
+    suggested = _cluster_threshold_for(tier_best, CALIBRATION_MAX_FPR)
+    # Leave-one-out: choose the cluster threshold without one negative, then test that one.
+    loo_false_pos = sum(
+        1
+        for i, best in enumerate(tier_best)
+        if confident(
+            best,
+            _cluster_threshold_for(
+                tier_best[:i] + tier_best[i + 1 :], CALIBRATION_MAX_FPR
+            ),
+        )
+    )
+    return {
+        "rule": (
+            "lowest two-decimal score, not below the canonical threshold, at which at "
+            f"most {CALIBRATION_MAX_FPR:.0%} of the negative split gets a confident hit "
+            "from either tier while canonical hits keep the canonical threshold"
+        ),
+        "max_false_positive_rate": CALIBRATION_MAX_FPR,
+        "negatives": len(tier_best),
+        "clusters": n_clusters,
+        "canonical_false_positives": sum(
+            1 for best in tier_best if best["canonical"] >= CONFIDENCE_THRESHOLD
+        ),
+        "suggested_threshold": suggested,
+        "threshold_in_use": CLUSTER_CONFIDENCE_THRESHOLD,
+        "in_sample_false_positives": sum(
+            1 for best in tier_best if confident(best, suggested)
+        ),
+        "leave_one_out_false_positives": loo_false_pos,
+    }
 
 
 def _calibration(
@@ -469,8 +578,10 @@ def evaluate(
 
     The report has `splits.<name>.methods.<method>` recall metrics for the positive splits,
     false-positive and abstention metrics for the negative split, each fixture's share of
-    query tokens found in its expected card, the confidence calibration, and the confident
-    rate per query length on the long-negative split.
+    query tokens found in its expected card, the confidence calibration of both tiers, and
+    the confident rate per query length on the long-negative split. Wherever the
+    with-clusters method is reported, a `single_threshold` entry next to it says what one
+    threshold for both tiers would have given.
     """
     all_fixtures = json.loads(Path(fixtures_path).read_text(encoding="utf-8"))
     long_tasks = [t for t in all_fixtures if t.get("split") == LONG_NEGATIVE_SPLIT]
@@ -541,6 +652,13 @@ def evaluate(
                 "answered": {
                     m: not reports[m]["no_confident_match"] for m in CONFIDENCE_METHODS
                 },
+                # Of the with-clusters report: the best score per tier, and whether the
+                # query would be confident with one threshold for both tiers.
+                "tier_best": _tier_best(reports[WITH_CLUSTERS]["results"]),
+                SINGLE_THRESHOLD: any(
+                    h["score"] >= CONFIDENCE_THRESHOLD
+                    for h in reports[WITH_CLUSTERS]["results"]
+                ),
             }
             top3 = ranked["hybrid"][:3]
             row["exception_hit"] = any(
@@ -559,6 +677,7 @@ def evaluate(
     report: dict[str, Any] = {
         "num_tasks": len(rows) + len(long_tasks),
         "confidence_threshold": CONFIDENCE_THRESHOLD,
+        "cluster_confidence_threshold": CLUSTER_CONFIDENCE_THRESHOLD,
         "corpus": {
             "canonical_cards": len(canon_tokens),
             "unmapped_clusters": n_clusters,
@@ -591,6 +710,9 @@ def evaluate(
                 "max": round(max(shares), 4),
             },
             "methods": {m: _aggregate(split_rows, m) for m in METHODS},
+            SINGLE_THRESHOLD: _aggregate(
+                _single_threshold_view(split_rows), WITH_CLUSTERS
+            ),
             "by_source": {},
         }
         for source in sorted({r["source"] for r in split_rows}):
@@ -615,6 +737,7 @@ def evaluate(
         neg_entry: dict[str, Any] = {
             "num_tasks": len(negatives),
             "methods": {m: _negative_summary(negatives, m) for m in CONFIDENCE_METHODS},
+            SINGLE_THRESHOLD: _rate_summary([r[SINGLE_THRESHOLD] for r in negatives]),
             "by_source": {},
         }
         for source in sorted({r["source"] for r in negatives}):
@@ -622,16 +745,26 @@ def evaluate(
             neg_entry["by_source"][source] = {
                 m: _negative_summary(src_rows, m) for m in CONFIDENCE_METHODS
             }
+            neg_entry["by_source"][source][SINGLE_THRESHOLD] = _rate_summary(
+                [r[SINGLE_THRESHOLD] for r in src_rows]
+            )
         report["splits"][NEGATIVE_SPLIT] = neg_entry
 
         report["abstention"] = {}
         for split in POSITIVE_SPLITS:
             positives = [r for r in rows if r["split"] == split]
             if positives:
-                report["abstention"][f"{split}_vs_negative"] = {
+                entry = {
                     m: _abstention(positives, negatives, m) for m in CONFIDENCE_METHODS
                 }
+                entry[SINGLE_THRESHOLD] = _abstention(
+                    _single_threshold_view(positives),
+                    _single_threshold_view(negatives),
+                    WITH_CLUSTERS,
+                )
+                report["abstention"][f"{split}_vs_negative"] = entry
         report["calibration"] = _calibration(negatives)
+        report["calibration"]["clusters"] = _cluster_calibration(negatives, n_clusters)
         report["threshold_sweep"] = _threshold_sweep(rows)
 
     if long_tasks:
@@ -650,6 +783,8 @@ def evaluate(
                 "top": r["top"],
                 "top_score": r["top_score"],
                 "answered": r["answered"],
+                "tier_best": r["tier_best"],
+                SINGLE_THRESHOLD: r[SINGLE_THRESHOLD],
                 "rank": {
                     m: (
                         round(1 / r["metrics"][m]["mrr"])
@@ -677,6 +812,7 @@ def evaluate(
                             "top": r["top"],
                             "top_score": r["top_score"],
                             "answered": r["answered"],
+                            SINGLE_THRESHOLD: r[SINGLE_THRESHOLD],
                             "unnormalised": r["unnormalised"],
                         }
                         for r in long_rows
@@ -853,18 +989,20 @@ def render_results_markdown(report: dict[str, Any]) -> str:
     if neg:
         cal = report["calibration"]
         first = cal["first_threshold"]
-        out += ["## Abstention: the `negative` split and the confidence threshold", ""]
+        out += ["## Abstention: the `negative` split and the confidence thresholds", ""]
         para(
             "Every hit carries a `score` in [0, 1) that is a fixed function of its BM25",
             "evidence and of the size of the query: above a reference size the evidence is",
             "divided by the square root of the query's relative size, which leaves the",
-            'lexical ranking as it was (see "Query length" below). A hit is `confident` when',
-            "its score",
-            f"reaches **{report['confidence_threshold']}**. When no returned hit is confident the",
-            "tool reports `no_confident_match: true`; the hits it still lists are leads.",
+            'lexical ranking as it was (see "Query length" below). A canonical hit is',
+            f"`confident` when its score reaches **{report['confidence_threshold']}**, a Tier 2",
+            f"cluster hit when it reaches **{report['cluster_confidence_threshold']}**. When no",
+            "returned hit is confident the tool reports `no_confident_match: true`; the hits",
+            "it still lists are leads.",
         )
         para(
-            f"How the threshold was chosen: the {cal['rule']} ({cal['negatives']} fixtures).",
+            f"How the canonical threshold was chosen: the {cal['rule']}",
+            f"({cal['negatives']} fixtures).",
             f"On this run that rule gives {cal['suggested_threshold']}; the value compiled into",
             f"`invariant_miner.query.CONFIDENCE_THRESHOLD` is {cal['threshold_in_use']}.",
             "This is an in-sample choice. Choosing the threshold without one negative and",
@@ -882,30 +1020,34 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             "afterwards. A threshold calibrated on a handful of negatives does not transfer;",
             "expect the current one to be optimistic too.",
         )
+        out += _cluster_threshold_paragraphs(report, cal["clusters"])
         out += [
             (
-                f"False positives at {report['confidence_threshold']} (a confident hit on code with "
-                "no applicable invariant):"
+                "False positives (a confident hit on code with no applicable invariant) at "
+                f"{report['confidence_threshold']} for canonical hits and "
+                f"{report['cluster_confidence_threshold']} for Tier 2 hits:"
             ),
             "",
             (
                 "| Negatives | Canonical tier: false positives (rate, 95% CI) "
-                "| With Tier 2 clusters: false positives (rate, 95% CI) |"
+                "| With Tier 2 clusters: false positives (rate, 95% CI) "
+                f"| With Tier 2 clusters, {report['confidence_threshold']} for both tiers |"
             ),
-            "| --- | ---: | ---: |",
+            "| --- | ---: | ---: | ---: |",
         ]
         for src, entry in neg["by_source"].items():
             out.append(
                 f"| `{src}` | {_fp_cell(entry['hybrid'])} | "
-                f"{_fp_cell(entry['hybrid_with_clusters'])} |"
+                f"{_fp_cell(entry[WITH_CLUSTERS])} | {_fp_cell(entry[SINGLE_THRESHOLD])} |"
             )
         out.append(
             f"| all | {_fp_cell(neg['methods']['hybrid'])} | "
-            f"{_fp_cell(neg['methods']['hybrid_with_clusters'])} |"
+            f"{_fp_cell(neg['methods'][WITH_CLUSTERS])} | "
+            f"{_fp_cell(neg[SINGLE_THRESHOLD])} |"
         )
         out += [
             "",
-            "What the threshold costs on positives, and the precision and recall of abstention",
+            "What the thresholds cost on positives, and the precision and recall of abstention",
             "(abstaining is correct only on negatives):",
             "",
             (
@@ -919,12 +1061,15 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             ab = report.get("abstention", {}).get(f"{split}_vs_negative")
             if not s or not ab:
                 continue
-            for method, tier in (
-                ("hybrid", "canonical"),
-                ("hybrid_with_clusters", "canonical + Tier 2"),
+            for m, a, tier in (
+                (s["methods"]["hybrid"], ab["hybrid"], "canonical"),
+                (s["methods"][WITH_CLUSTERS], ab[WITH_CLUSTERS], "canonical + Tier 2"),
+                (
+                    s[SINGLE_THRESHOLD],
+                    ab[SINGLE_THRESHOLD],
+                    f"canonical + Tier 2, {report['confidence_threshold']} for both tiers",
+                ),
             ):
-                m = s["methods"][method]
-                a = ab[method]
                 out.append(
                     f"| `{split}` | {tier} | {m['answered']:.3f} | {m['answered_correct@1']:.3f} | "
                     f"{_fmt(a['confident_top1_precision'])} | {_fmt(a['precision'])} | "
@@ -934,7 +1079,17 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         para(
             '"Positives answered" is the share of positive fixtures on which the tool did not',
             'abstain. "Precision of a confident top hit" counts, over the positives of that',
-            "split plus all negatives, how often a confident rank-1 hit is an expected invariant.",
+            "split plus all negatives, how often a query with a confident hit has an expected",
+            "invariant at rank 1.",
+        )
+        para(
+            f'The "{report["confidence_threshold"]} for both tiers" rows are the same',
+            "rankings with cluster hits held to the canonical threshold. Against them, the",
+            "Tier 2 threshold removes answers that rested on a cluster alone. It cannot change",
+            '"answered and correct at rank 1" here: every expected answer is a canonical',
+            "invariant, and where a cluster was the only confident hit it was also the top hit.",
+            "What the threshold costs on code that a cluster does describe is not measured by",
+            'this benchmark (see "Limits").',
         )
         out += [
             "Other thresholds, canonical tier (counts of fixtures):",
@@ -982,6 +1137,13 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         "  fixtures were not, but their author had read the cards, and the confidence",
         "  threshold was later re-chosen with the `independent` negatives included.",
         "- Rows that include Tier 2 clusters depend on the mined data and its cluster labels.",
+        "- No fixture is labelled with a Tier 2 cluster. The with-clusters rows show how often",
+        "  clusters displace or add to canonical answers, not how often a cluster is the right",
+        "  answer, so they cannot show how many correct cluster matches the stricter Tier 2",
+        "  threshold turns into leads. Nor are the negatives checked against the clusters:",
+        "  a cluster can describe a check generic enough (a string is not blank, a split has",
+        "  the expected number of parts) to be a fair description of a negative, and such a",
+        "  hit is counted here as a false positive all the same.",
         "- No pretrained embedding model has been evaluated.",
         "",
         "## Reproduce",
@@ -1002,6 +1164,7 @@ def _long_negative_section(
 ) -> list[str]:
     """The per-length table: does unrelated code become confident as the query grows?"""
     threshold = report["confidence_threshold"]
+    cluster_threshold = report["cluster_confidence_threshold"]
     languages = long_neg.get("languages") or []
     out = [f"## Query length: the `{LONG_NEGATIVE_SPLIT}` split", ""]
     out.append(
@@ -1022,45 +1185,99 @@ def _long_negative_section(
     out += [
         "",
         (
-            f"Confident hits at {threshold} on unrelated code, by query length "
-            "(count, rate, 95% CI):"
+            f"Confident hits on unrelated code at {threshold} for canonical hits and "
+            f"{cluster_threshold} for Tier 2 hits, by query length (count, rate, 95% CI):"
         ),
         "",
         (
             "| Lines per query | Queries | Distinct identifier tokens (median) "
             "| Canonical tier | With Tier 2 clusters "
+            f"| With Tier 2 clusters, {threshold} for both tiers "
             "| Canonical tier, without length normalisation |"
         ),
-        "| ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     if neg:
         out.append(
             f"| `{NEGATIVE_SPLIT}` split (one statement) | {neg['num_tasks']} | n/a | "
             f"{_fp_cell(neg['methods']['hybrid'])} | "
-            f"{_fp_cell(neg['methods']['hybrid_with_clusters'])} | n/a |"
+            f"{_fp_cell(neg['methods'][WITH_CLUSTERS])} | "
+            f"{_fp_cell(neg[SINGLE_THRESHOLD])} | n/a |"
         )
     for length in LONG_NEGATIVE_LENGTHS:
         entry = long_neg["by_length"][str(length)]
         out.append(
             f"| {length} | {entry['windows']} | {entry['median_tokens']:.0f} | "
             f"{_fp_cell(entry['methods']['hybrid'])} | "
-            f"{_fp_cell(entry['methods']['hybrid_with_clusters'])} | "
+            f"{_fp_cell(entry['methods'][WITH_CLUSTERS])} | "
+            f"{_fp_cell(entry[SINGLE_THRESHOLD])} | "
             f"{_fp_cell(entry['unnormalised']['hybrid'])} |"
         )
     out.append("")
     out.append(
         " ".join(
             [
-                "The last column applies the same threshold to the raw `bm25_score` of the",
-                "same top hit, which is what the ranker did before it normalised for length:",
-                "it shows the defect, and that this split detects it. The threshold was",
-                f"calibrated on the `{NEGATIVE_SPLIT}` split only, so the normalised columns",
-                "are a check of that threshold on longer queries, not a fit to them.",
+                "The last two columns are what the ranker did before two corrections, kept",
+                "to show each defect and that this split detects it. The last applies the",
+                "canonical threshold to the raw `bm25_score` of the same top hit, without",
+                "length normalisation. The one before it holds cluster hits to the canonical",
+                "threshold instead of their own. Both thresholds were calibrated on the",
+                f"`{NEGATIVE_SPLIT}` split only, so the two columns of current results are a",
+                "check of those thresholds on longer queries, not a fit to them.",
             ]
         )
     )
     out.append("")
     return out
+
+
+def _cluster_threshold_paragraphs(
+    report: dict[str, Any], cal: dict[str, Any]
+) -> list[str]:
+    """Why Tier 2 hits have a threshold of their own and how it was chosen."""
+    corpus = report["corpus"]
+    suggested = cal["suggested_threshold"]
+    if suggested is None:
+        gives = (
+            "On this run the canonical tier alone exceeds that share, so no Tier 2 "
+            "threshold satisfies the rule;"
+        )
+    else:
+        gives = f"On this run that rule gives {suggested};"
+    return [
+        " ".join(
+            [
+                "Tier 2 has a stricter threshold because of how many clusters there are.",
+                f"The default query path (CLI and MCP) ranks the {corpus['unmapped_clusters']}",
+                f"unmapped clusters together with the {corpus['canonical_cards']} canonical",
+                "cards, and `no_confident_match` depends on the best score among all of them.",
+                "The best of that many incidental scores is higher than the best of the",
+                "canonical cards alone, so with one threshold for both tiers the default path",
+                "was confident on unrelated code more often than the canonical tier; the",
+                f'"{report["confidence_threshold"]} for both tiers" columns below show by how',
+                "much.",
+            ]
+        ),
+        "",
+        " ".join(
+            [
+                f"How the Tier 2 threshold was chosen: the {cal['rule']}",
+                f"({cal['negatives']} fixtures, {cal['canonical_false_positives']} of which",
+                "the canonical tier already gets wrong).",
+                gives,
+                "the value compiled into",
+                "`invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` is",
+                f"{cal['threshold_in_use']}. Choosing it without one negative and testing it",
+                "on that one, for each negative in turn, gives",
+                f"{cal['leave_one_out_false_positives']} false positives out of",
+                f"{cal['negatives']}. It changes the `confident` flag of cluster hits and",
+                "nothing else: scores and ranks are the same with either threshold. Like the",
+                "canonical threshold it is an in-sample choice, and it depends on the number",
+                "of clusters, so it has to be rechecked when the mined data is regenerated.",
+            ]
+        ),
+        "",
+    ]
 
 
 def _source_count(split_entry: dict[str, Any], source: str) -> int:

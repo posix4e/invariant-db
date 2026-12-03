@@ -257,7 +257,7 @@
     const withClusters = neg.methods.hybrid_with_clusters;
     box.appendChild(el("h3", { text: "Negative split: code where no invariant applies" }));
     const items = [
-      `A hit counts as confident at score ≥ ${bench.confidence_threshold}. That threshold was chosen on this same negative split, so the rates below are optimistic.`,
+      `A canonical hit counts as confident at score ≥ ${bench.confidence_threshold}, a Tier 2 cluster hit at score ≥ ${bench.cluster_confidence_threshold}. Both thresholds were chosen on this same negative split, so the rates below are optimistic.`,
       `Confident hit on a negative (false positive): ${fmtInt(canon.false_positives)} of ${fmtInt(canon.num_tasks)} with canonical invariants only, ${fmtInt(withClusters.false_positives)} of ${fmtInt(withClusters.num_tasks)} with Tier 2 clusters included (the CLI default).`,
     ];
     const para = bench.splits.paraphrase;
