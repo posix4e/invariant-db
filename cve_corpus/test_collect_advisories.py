@@ -6,22 +6,27 @@ successful-looking run with wrong numbers (see `cve_corpus/REPORT.md`, "Bugs fou
 
 from __future__ import annotations
 
-import sys
+import json
+from email.message import Message
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from collect_advisories import (  # noqa: E402
+from collect_advisories import (
+    ADVISORY_LIST,
     COMMIT_RE,
+    CWE_TO_CARD,
     _blob,
     _cwe_num,
     _next_link,
     classify,
     coverage,
+    existing_or_legacy,
+    fetch_all_advisories,
     write_db,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _adv(description: str = "", references=None, cwes=None, cve_id="CVE-2020-1"):
@@ -58,10 +63,41 @@ def test_commit_regex_requires_hex_sha() -> None:
     assert not COMMIT_RE.search("https://github.com/o/r/commit/not-a-sha")
 
 
-def test_link_header_is_case_insensitive_and_follows_next() -> None:
+def test_next_link_is_extracted() -> None:
     link = '<https://api.github.com/advisories?after=1>; rel="next", <https://x>; rel="last"'
     assert _next_link(link) == "https://api.github.com/advisories?after=1"
     assert _next_link(None) is None
+
+
+class _Page:
+    """What `urlopen` returns: headers as GitHub sends them (`Link`, capitalised) and a body."""
+
+    def __init__(self, ghsa: str, next_url: str | None) -> None:
+        self.headers = Message()
+        if next_url:
+            self.headers["Link"] = f'<{next_url}>; rel="next"'
+        self._body = json.dumps([{"ghsa_id": ghsa}]).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def test_crawl_follows_a_capitalised_link_header(tmp_path: Path, monkeypatch) -> None:
+    """Copying the headers into a plain dict loses `Link` and stops after the first page."""
+    second = "https://api.github.com/advisories?after=1"
+    pages = {ADVISORY_LIST: _Page("GHSA-1", second), second: _Page("GHSA-2", None)}
+    monkeypatch.setattr(
+        "collect_advisories.urllib.request.urlopen", lambda req, timeout=0: pages[req.full_url]
+    )
+    got = fetch_all_advisories(None, tmp_path / "a.jsonl", log=lambda *_: None)
+    assert [a["ghsa_id"] for a in got] == ["GHSA-1", "GHSA-2"]
+    assert len((tmp_path / "a.jsonl").read_text().splitlines()) == 2
 
 
 def test_classify_buckets() -> None:
@@ -80,10 +116,26 @@ def test_write_db_refuses_a_degenerate_run(tmp_path: Path) -> None:
     for i, adv in enumerate(advisories):
         adv["ghsa_id"] = f"GHSA-a{i:03d}"
     with pytest.raises(RuntimeError, match="fix-linked"):
-        write_db(advisories, tmp_path / "a.duckdb")
+        write_db(advisories, tmp_path / "a.sqlite")
 
 
 def test_coverage_maps_cwes_to_cards() -> None:
     adv = _adv(references=["https://github.com/o/r/commit/abc1234"], cwes=["CWE-862"])
     cov = coverage([adv])
     assert cov["by_card"]["auth.no_privilege_escalation"] == 1
+
+
+def test_every_mapped_card_exists_in_the_catalog() -> None:
+    """A label naming a card that is not in the catalog can never be retrieved."""
+    cards = REPO_ROOT / "data" / "canonical" / "canonical_invariants.jsonl"
+    known = {json.loads(line)["invariant_id"] for line in cards.read_text().splitlines() if line}
+    assert set(CWE_TO_CARD.values()) <= known
+
+
+def test_existing_or_legacy_prefers_the_new_name(tmp_path: Path) -> None:
+    new, legacy = tmp_path / "patches.sqlite", tmp_path / "patches.duckdb"
+    assert existing_or_legacy(new) == new
+    legacy.touch()
+    assert existing_or_legacy(new) == legacy
+    new.touch()
+    assert existing_or_legacy(new) == new

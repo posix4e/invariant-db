@@ -1,31 +1,36 @@
-# invariant-db: re-evaluation and the CVE corpus
+# invariant-db: the CVE corpus and a blind evaluation
 
-Date: 2026-12-03. Scope: an independent read of `posix4e/invariant-db` (HEAD after audit
-remediation), then a from-scratch collection of every security fix the ecosystem shipped, to
-replace the self-authored benchmark with an external one.
+Date: 2026-12-03. Scope: collect every GitHub-reviewed security advisory that links a fix
+commit, archive those commits' diffs, and use the pre-fix code as retrieval queries that
+nobody wrote against the catalog. This replaces the self-authored benchmark as the external
+check the audit (issue #21) asked for.
 
-## 1. What the site and repo actually are
+**Status of the numbers.** Stages 1 and 2 are as first run. The stage 3 and 4 figures in
+`results/` come from the first version of the method. A review found that method counted the
+same code more than once, used labels that did not match the cards, and drew a conclusion
+the data does not support (section 3). The method is fixed in this directory; the full-corpus
+results have **not** been regenerated yet, because that needs the local archive.
+
+## 1. Where the catalog stood
 
 * A DuckDB catalog of 20 hand-written invariant cards, each with a Lean 4 theorem over a small
   worked example, and 15,586 predicates mined from 53 hand-picked repositories.
-* The earlier audit (issue #21) found the previous "1.0000 Recall@1" was a measurement artifact
-  and most Tier-1 "empirical support" links were wrong. Both were revised in PR #35.
-* After remediation the numbers are honest but small: **4 of 20 cards** have any linked
-  evidence, 6 of 167 open clusters are linked to a card.
+* After the audit remediation (PR #35) the numbers are honest but small: 3 of 20 cards have
+  any linked cluster, and 6 of 232 clusters are linked to a card (167 are open, 59 noise).
 
-Fable/Neon appear nowhere in the repository; there is no artifact from either to check.
+## 2. The corpus
 
-## 2. The CVE corpus (this work)
+| Stage | Script | Output (local, git-ignored `cve/`) | State |
+| --- | --- | --- | --- |
+| 1. Collect every GitHub-reviewed advisory | `collect_advisories.py` | `advisories.jsonl`, `advisories.sqlite`, `coverage.json` | done |
+| 2. Archive the diff of every fix commit | `archive_patches.py` | `patches.sqlite` | done |
+| 3. Blind retrieval evaluation on pre-fix code | `eval_blind.py` | `eval.json`, `eval_summary.json`, `eval.md` | first run done; regenerate |
+| 4. Abstention at matched false-positive rates | `abstention.py` | `abstention.json`, `abstention.md` | first run done; regenerate |
+| 5. Mine guards from the fixes and grow the catalog | — | — | not started |
 
-The weakness the audit named is "no external ground truth". A seeded corpus cannot supply it;
-every fix the ecosystem shipped can.
-
-| Stage | Output | State |
-| --- | --- | --- |
-| 1. Collect every GitHub-reviewed advisory | `advisories.jsonl`, `advisories.duckdb`, `coverage.json` | done |
-| 2. Archive the diff of every fix commit | `patches.duckdb`, `touched_sources` | running |
-| 3. Blind retrieval evaluation on pre-fix code | `eval.json`, `eval.md` | ready |
-| 4. Grow the catalog and re-cluster | `candidate_invariants.jsonl` | pending |
+What the corpus is not: GitHub reviews advisories for package ecosystems (npm, pip, Composer,
+Maven, Go, Rust, RubyGems, NuGet and a few smaller ones). C and C++ projects and CVEs GitHub
+has not reviewed are absent, so this is a large sample of fixes, not all of them.
 
 ### Stage 1 result
 
@@ -37,86 +42,139 @@ every fix the ecosystem shipped can.
 | Advisory says the fix is too small | 57 | 0.1% |
 | **Total** | **38,230** | 33,440 distinct CVEs |
 
-26,864 unique commits in 5,979 repositories. 4,929 fix-linked advisories (23%) map onto an
-existing card; the rest are classes with no card, led by XSS (2,740), path traversal (1,313),
-information exposure (929) and injection (660 + 452 + 431).
+26,864 unique commits in 5,979 repositories. The classes with the most fix-linked advisories
+have no card: XSS (2,740), path traversal (1,313), resource exhaustion (983), information
+exposure (929), input validation (927).
 
-### What stage 3 will and will not say
-
-* **Does** say: on real, independently-shipped vulnerable code, how often the catalog retrieves
-  a relevant card, and how often it answers confidently on code no card covers.
-* **Does not** say: that the 20-card vocabulary is adequate. Uncovered classes are reported as
-  coverage gaps, not scored as recall misses, so the two failures stay distinguishable.
-
-### Collector bugs found and fixed (all produced plausible-but-wrong output)
-
-1. `gh api` drops query parameters, so `?page=N` returned page 1 three hundred times.
-2. The `Link` header is capitalised; a case-sensitive dict returned "no next page" and the
-   crawl reported success after 100 rows.
-3. `references` is a list of URL *strings*, not objects. Reading `.get("url")` classified 91%
-   of advisories as linkless; the guard now refuses a run below 10% fix-linked.
-4. `json.dump(sort_keys=True)` silently re-sorted the CWE table alphabetically (CWE-1004 before
-   CWE-79).
-5. GitHub's `files[].patch` has no `---`/`+++` headers, so a parser keyed on them returned empty
-   filenames; filename now comes from the `diff --git a/X b/X` header.
+Under the label map now in `collect_advisories.py`, 2,436 of 25,878 advisory–CWE pairs (9.4%)
+name a card: incorrect or missing authorisation (1,390), unbounded allocation (617),
+authorisation bypass through a user-controlled key (308), session expiry (121).
 
 ### Stage 2 result
 
-26,719 of 26,864 commits archived with a diff (99.5%); 358 MB of patches over 74,164 touched
-source files. Only 8.4% are unmineable (1,126 touch no source file, 1,116 change <=2 lines).
-About 34% sit under a non-permissive or unrecognised licence, so they can ship as shape +
-permalink only, not verbatim source.
+As reported by the first run: 26,719 of 26,864 commits archived with a diff (99.5%), 358 MB;
+8.4% have nothing to query (1,126 touch no source file, 1,116 change two lines or fewer).
+About 34% of the commits sit under a non-permissive or unrecognised licence.
 
-### Stage 3 result (blind, 34,166 fixtures)
+The archive stores the diff for every commit whatever the licence, and a diff is verbatim
+source. It is a local working copy: `cve/` is git-ignored and must not be published, and
+nothing from a non-permissive repository may enter the catalog except as an
+identifier-abstracted shape (ADR-7). The archive does not hold whole files.
+
+## 3. The evaluation
+
+### First run (method 1, files in `results/`)
+
+34,166 rows, one per (commit, advisory, CWE): 6,660 labelled with a card, 27,506 not.
 
 | Metric | Value |
 | --- | ---: |
-| Fixtures whose CWE maps to a card | 6,660 (19.5%) |
-| Fixtures with no card | 27,506 (80.5%) |
-| Recall@1 (covered) | **0.129** |
+| Recall@1 on labelled rows | 0.129 |
 | Recall@3 | 0.291 |
-| Answered at the shipped threshold 0.5 | 0.637 |
-| **False positives on uncovered code** | **0.534** |
+| Labelled rows answered at the shipped threshold 0.5 | 0.637 |
+| Confident answers on unlabelled rows | 0.534 |
 
-Best covered classes: CWE-613 session expiry (hit@1 0.57), CWE-287 auth bypass (0.29),
-CWE-502 deserialisation (0.26). Worst: CWE-400 DoS (0.02 — the CWE->card mapping is itself
-wrong there) and CWE-190 overflow (0.02). The self-authored benchmark reported 0.68 on 72
-fixtures; this is what the same ranker does on code nobody wrote for it.
+For comparison, the self-authored benchmark reported 0.68 on 72 paraphrase fixtures.
 
-### Stage 4 result: abstention
+### What was wrong with it
 
-The 53% false-positive rate is not a threshold problem: a threshold trades one error for the
-other along a fixed curve. A gate built from the ranker's own output does slightly better. At
-matched false-positive rates on a held-out half of advisories (16,986 fixtures):
+1. **The same code was counted more than once.** A commit with two advisories, or an advisory
+   with two CWEs, produced several rows with an identical query, sometimes one labelled and
+   one not. There are 26,719 commits behind the 34,166 rows.
+2. **Half the labels did not match their card.** Unsafe deserialisation was mapped to the
+   codec round-trip card, open redirect to tenant isolation, integer overflow to non-negative
+   balances, missing authentication to capability revocation, resource exhaustion to capacity
+   bookings. A "hit" on those is shared vocabulary. On the four classes that keep a label the
+   first run's own rows give 446 of 3,199 at rank 1 (0.139) and 1,062 in the top 3 (0.332).
+3. **No baseline.** Always answering the single most common labelled card scores 0.265 on the
+   first run's labels, twice the ranker's 0.129. A random card scores 0.05.
+4. **Queries were built from the wrong hunks.** The first four hunks were taken before
+   filtering, so a commit whose diff starts with a changelog lost its code; tests, vendored
+   and minified files were queried as if they were the project's source.
+5. **The abstention table could not be reproduced.** The script evaluated fixed cut-offs and
+   compared a sweep over all rows with a gate on the held-out half; the "false positives ≤ 1%
+   / ≤ 5%" rows were not in its output.
+6. **The conclusion did not follow.** The report said the 53% false-positive rate was a limit
+   of retrieval quality, not calibration. It is mostly query length (next section).
 
-| Operating point | answered | correct, given answered |
+### The false-positive rate tracks query length
+
+The ranker's score is the BM25 evidence summed over every query term that matches a card,
+squashed to 0–1 (`score = e / (e + 4)`). It is not normalised for the size of the query, so
+more text means more matches and a higher score. The 0.5 threshold was chosen on short
+hand-written snippets.
+
+A check on 246 fix commits of 56 widely used packages (taken from OSV, not from this
+archive), run through method 2, gives 227 fixtures and a 0.485 false-positive rate, close to
+the first run's 0.534. Split by query length, with random windows of unrelated code from the
+Python standard library (text and maths utilities) alongside:
+
+| Lines in query | Uncovered fix code answered confidently | Stdlib windows answered confidently |
 | --- | ---: | ---: |
-| fp <= 1% (threshold) | 1.8% | 46.7% |
-| fp <= 1% (learned gate) | 2.0% | 51.5% |
-| fp <= 5% (threshold) | 8.0% | 35.2% |
-| fp <= 5% (learned gate) | 8.6% | 36.6% |
+| under 10 (stdlib: 6) | 0.18 | 0.03 |
+| 10–19 (12) | 0.30 | 0.15 |
+| 20–39 (25) | 0.61 | 0.35 |
+| 40–79 (50) | 0.81 | 0.53 |
+| 80 or more (100) | 1.00 | 0.80 |
 
-**At a false-positive rate a developer would tolerate, the catalog answers 2-9% of real
-vulnerability code and is right about a third to half of the time when it does.** The limit
-is retrieval quality, not calibration.
+So the shipped threshold answers almost any query of 50 lines or more, whatever it contains.
+That is a calibration defect in `miner/src/invariant_miner/query.py`, and it is fixable there:
+the ranker already computes the share of the query a match covers (`autogram_score`). Whether
+retrieval quality is also a limit can only be judged once the score no longer depends on
+length. The sample is small; `eval_blind.py` now prints this table for the full corpus.
 
-### Bugs found and fixed (all produced plausible-but-wrong output)
+### Method 2 (what the scripts do now)
 
-1. `gh api` drops query parameters, so `?page=N` returned page 1 three hundred times.
-2. The `Link` header is capitalised; a case-sensitive dict returned "no next page" and the
-   crawl reported success after 100 rows.
-3. `references` is a list of URL *strings*, not objects. Reading `.get("url")` classified 91%
-   of advisories as linkless; the guard now refuses a run below 10% fix-linked.
-4. `json.dump(sort_keys=True)` silently re-sorted the CWE table alphabetically.
+* One fixture per fix commit; labels are the union over its advisories and CWEs; commits with
+  identical pre-fix text (back-ports) are merged. A fixture is *covered* when any CWE maps to
+  a card, and any mapped card counts as a hit.
+* Queries come from authored, non-test source files, filtered before the four-hunk cap, using
+  the miner's own vendored, generated and test-path rules (`paths.py`).
+* The label map keeps only CWEs whose weakness is a violation of the card's invariant.
+* Recall is printed next to a random baseline and a most-common-card baseline, and every
+  headline number is broken down by query length.
+* Abstention: cut-offs for a target false-positive rate are chosen on a training half (split
+  by advisory group) and both arms are measured on the held-out half. The gate also sees
+  query length and coverage. Two precisions are reported: among covered fixtures answered,
+  and among all answers, which is what a user of the tool experiences.
+
+What the labels still cannot say: a CWE names the class of a bug, not the invariant the code
+needed, and "uncovered" means "no mapped CWE", not "no card could apply". Recall is a floor on
+usefulness and the false-positive rate a ceiling on harm.
+
+## 4. Bugs found while building this
+
+Each produced a successful-looking run with wrong numbers.
+
+1. `gh api` drops query parameters, so `?page=N` returned page 1 three hundred times (the
+   collector now uses `urllib` and cursor pagination).
+2. The `Link` header is capitalised; a plain dict returned "no next page" and the crawl
+   reported success after 100 rows. *Pinned by a test.*
+3. `references` is a list of URL strings, not objects. Reading `.get("url")` classified 91% of
+   advisories as linkless; a run below 10% fix-linked is now refused. *Pinned by tests.*
+4. `json.dump(sort_keys=True)` re-sorted the CWE table alphabetically. *The numeric order is
+   pinned by a test.*
 5. GitHub's `files[].patch` has no `---`/`+++` headers, so a parser keyed on them returned
-   empty filenames; filename now comes from the `diff --git a/X b/X` header.
-6. The abstention `specificity` feature was constant (1/(1+df) is ~0.5 either way), so it
-   contributed nothing; replaced by IDF.
-7. The learned gate abstained on 100% of held-out data: with 1 positive per 70 negatives, plain
-   logistic loss makes "never answer" optimal. Fixed with class weights.
+   empty filenames. The parser also treated a removed line starting with `--` as a header.
+   *Pinned by tests.*
+6. The gate's term-rarity feature was first a constant (`1/(1+df)`), then an IDF looked up in
+   a table of whitespace tokens, which are not the stemmed terms and concept matches the
+   ranker reports. It is replaced by the evidence per matched term, which the ranker reports
+   itself.
+7. With one right answer per seventy wrong ones, unweighted logistic loss makes "never
+   answer" optimal at a fixed cut-off. The gate is class-weighted, and cut-offs are now
+   chosen for a target false-positive rate instead of being fixed.
+8. A secondary rate limit (HTTP 403 with quota remaining) was stored as a permanent `error`
+   and never fetched again. Rate limits are now waited out, real refusals are stored as
+   `forbidden`, and `error` rows are retried on the next run. *Pinned by tests.*
 
-## 3. Recommendation
-Keep the Lean library and the two-tier structure. Replace "mined from 53 repos" with the CVE
-corpus as the evidence base, and publish stage-3 recall per CWE rather than a single headline
-number. The honest claim after this work is "here is how the catalog performs on N thousand
-independently-labelled vulnerabilities", which is a claim that can be checked and that can fail.
+## 5. What to do next
+
+1. Regenerate `results/` from the full archive with method 2 (`eval_blind.py`, then
+   `abstention.py`), and replace section 3's first-run table with it.
+2. Make the ranker's confidence independent of query length, add long negatives to
+   `benchmarks/`, and run stage 3 again. Only then does the false-positive rate say something
+   about the catalog rather than about the size of the query.
+3. Stage 5 is the point of the corpus: mine the guards the fixes added. The archive holds diff
+   hunks, and the tree-sitter guard extractor needs whole pre- and post-fix files, so that
+   stage needs a per-commit fetch of the touched files.

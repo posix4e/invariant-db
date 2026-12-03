@@ -1,55 +1,59 @@
 """Stage 2: archive the diff of every fix commit the catalogue references.
 
-For each `(repo, sha)` in `fix_commits`, this records the commit's own unified diff (the
-patch as the developer wrote it) and, where the repository licence permits, the pre-fix and
-post-fix text of each touched source hunk. The diff itself is *metadata* produced by the
-vulnerability response: it is stored for every repository, because it is the record of what
-the advisory describes. Verbatim source is stored only for permissive repositories (ADR-7).
+For each `(repo, sha)` in `fix_commits`, this records the commit's unified diff and a few
+counts, into a local SQLite file.
+
+Licence: the diff is stored for **every** repository, whatever its licence, and a diff is
+verbatim source. The archive is therefore a local working copy only: `cve/` is git-ignored
+and must not be published. Nothing from a repository outside the permissive allow-list may
+be copied from it into the catalog except as an identifier-abstracted shape (ADR-7). The
+licence is resolved here, per repository, so later stages can enforce that. This stage does
+not fetch whole files; `touched_sources` is an index of changed source files, not their text.
 
 Getting the diff for an arbitrary commit without cloning: GitHub's
 `GET /repos/{repo}/commits/{sha}` returns the commit and, for commits with up to 300 changed
 files, a `files[]` array of patches. That is one API call per commit against 26k commits, so
 the stage is rate-limit-aware and resumable: results go to SQLite immediately, one row per
-commit, and a rerun skips what is already there.
+commit, and a rerun fetches only what is missing or previously failed with a transient error.
 
 Fields the later stages need:
 
 * `subject` — is this a real fix or a re-export?
-* `n_files`, `n_source_files`, `nadded`, `nremoved` — the "too small" gate.
-* `patch` — the diff, for the guard extractor.
+* `n_files`, `n_source_files`, `n_added`, `n_removed` — the "too small" gate.
+* `patch` — the diff.
 * `license` — from the repo API, cached once per repo.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import os
-import re
 import sqlite3
-import subprocess
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_advisories import resolve_token  # noqa: E402
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "miner" / "src"))
+sys.path.insert(0, str(HERE))
+
+from invariant_miner.sampler import is_permissive_license
+
+from collect_advisories import existing_or_legacy, resolve_token
+from paths import is_source, language_ext
 
 API = "https://api.github.com"
-SOURCE_EXT = {
-    ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt",
-    ".rb", ".php", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".sol", ".swift", ".scala",
-    ".ex", ".exs", ".erl", ".ml", ".hs", ".lua", ".pl", ".sh",
-}
-VENDOR = ("node_modules/", "vendor/", "third_party/", "dist/", "build/", "/generated/")
+MAX_ATTEMPTS = 8
+MAX_WAIT_SECONDS = 3700
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS patches (
     repo VARCHAR NOT NULL,
     sha VARCHAR NOT NULL,
-    status VARCHAR NOT NULL,          -- ok | not_found | too_large | error
+    -- ok | too_large | not_found | unprocessable | forbidden | error (error is retried)
+    status VARCHAR NOT NULL,
     subject VARCHAR,
     author_date VARCHAR,
     n_files INTEGER,
@@ -77,64 +81,75 @@ CREATE TABLE IF NOT EXISTS touched_sources (
     language VARCHAR,
     additions INTEGER,
     deletions INTEGER,
-    pre_source TEXT,      -- NULL unless the licence is permissive
-    post_source TEXT,     -- NULL unless the licence is permissive
     PRIMARY KEY (repo, sha, file_path)
 );
 """
 
-PERMISSIVE = {
-    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "0BSD",
-    "CC0-1.0", "Zlib", "MIT-0", "BSL-1.0", "PostgreSQL",
-}
+#: HTTP status -> stored status, for answers that are permanent for this (repo, sha).
+PERMANENT_STATUS = {404: "not_found", 422: "unprocessable", 403: "forbidden", 451: "forbidden"}
+
+
+def rate_limit_wait(exc: urllib.error.HTTPError, body: bytes, now: float) -> int | None:
+    """Seconds to wait before retrying, or None when the error is not a rate limit.
+
+    GitHub signals its primary limit with `x-ratelimit-remaining: 0` and a reset time, and
+    its secondary limit with a `retry-after` header or, failing that, a message that says
+    so. A 403 with none of these is a real refusal for this object and is not retried.
+    """
+    if exc.code not in (403, 429):
+        return None
+    headers = exc.headers
+    retry_after = (headers.get("retry-after") or "").strip()
+    if retry_after.isdigit():
+        return int(retry_after) + 1
+    if headers.get("x-ratelimit-remaining") == "0":
+        reset = int(headers.get("x-ratelimit-reset") or 0)
+        return max(10, reset - int(now) + 5)
+    if exc.code == 429 or b"rate limit" in body.lower():
+        return 60
+    return None
 
 
 class GitHub:
-    """Tiny resumable, rate-limit-aware GitHub client."""
+    """Tiny rate-limit-aware GitHub client."""
 
-    def __init__(self, token: str | None, log=print) -> None:
+    def __init__(self, token: str | None, log=print, sleep=time.sleep, opener=None) -> None:
         self.token = token
         self.log = log
         self.calls = 0
-        #: URLs GitHub answered 422 for. Retrying cannot help, so they are reported, not raised.
-        self.unprocessable: set[str] = set()
+        self._sleep = sleep
+        self._open = opener or urllib.request.urlopen
 
     def get(self, path: str, raw: bool = False):
+        """Return (headers, body), or (HTTPError, b"") for an answer retrying cannot change.
+
+        Rate limits and server errors are waited out. If they persist the call raises, so a
+        throttled run stops with nothing recorded for this commit instead of marking it failed.
+        """
         url = path if path.startswith("https://") else f"{API}{path}"
-        for _ in range(8):
-            headers = {
-                "Accept": "application/vnd.github.v3.diff" if raw else "application/vnd.github+json",
-                "User-Agent": "invariant-db-cve-corpus",
-            }
-            if self.token:
-                headers["Authorization"] = f"Bearer {self.token}"
+        headers = {
+            "Accept": "application/vnd.github.v3.diff" if raw else "application/vnd.github+json",
+            "User-Agent": "invariant-db-cve-corpus",
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        for _ in range(MAX_ATTEMPTS):
             req = urllib.request.Request(url, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310
+                with self._open(req, timeout=120) as resp:
                     self.calls += 1
-                    body = resp.read()
-                    return (resp.headers, body)
+                    return resp.headers, resp.read()
             except urllib.error.HTTPError as exc:
-                if exc.code in (403, 429):
-                    reset = int(exc.headers.get("x-ratelimit-reset") or 0)
-                    remaining = exc.headers.get("x-ratelimit-remaining")
-                    wait = max(10, reset - int(time.time()) + 5)
-                    if remaining not in (None, "0") and exc.code == 403:
-                        return exc, b""  # secondary abuse limit on this path
-                    self.log(f"    rate-limited; sleeping {min(wait, 3700)}s")
-                    time.sleep(min(wait, 3700))
-                    continue
-                if exc.code == 404:
+                wait = rate_limit_wait(exc, exc.read() or b"", time.time())
+                if wait is not None:
+                    self.log(f"    rate-limited; sleeping {min(wait, MAX_WAIT_SECONDS)}s")
+                    self._sleep(min(wait, MAX_WAIT_SECONDS))
+                elif exc.code in PERMANENT_STATUS:
                     return exc, b""
-                if exc.code == 422:
-                    # GitHub's "unprocessable" is permanent for this (repo, sha): the sha is
-                    # usually a blob/tree object rather than a commit. Record, do not retry.
-                    self.unprocessable.add(url)
-                    return exc, b""
-                if exc.code >= 500:
-                    time.sleep(5)
-                    continue
-                raise
+                elif exc.code >= 500:
+                    self._sleep(5)
+                else:
+                    raise
         raise RuntimeError(f"giving up on {url}")
 
     def get_json(self, path: str):
@@ -143,16 +158,6 @@ class GitHub:
         if code >= 400 or not body:
             return None
         return json.loads(body)
-
-
-def _lang_of(path: str) -> str | None:
-    ext = Path(path).suffix.lower()
-    return ext if ext in SOURCE_EXT else None
-
-
-def _is_vendored(path: str) -> bool:
-    low = "/" + path.lower()
-    return any(v in low for v in VENDOR)
 
 
 def _call_raw_diff(gh: GitHub, repo: str, sha: str) -> str | None:
@@ -164,26 +169,99 @@ def _call_raw_diff(gh: GitHub, repo: str, sha: str) -> str | None:
     return text if len(text) <= 2_000_000 else None
 
 
-def run(db_path: Path, patch_dir: Path, max_commits: int = 0, log=print, catalog: Path | None = None) -> None:
-    token, source = resolve_token()
-    log(f"token: {source}")
+def _repo_license(conn: sqlite3.Connection, gh: GitHub, repo: str) -> str | None:
+    """The repository's SPDX id, fetched once and kept in `repo_meta`."""
+    row = conn.execute("SELECT license FROM repo_meta WHERE repo = ?", [repo]).fetchone()
+    if row is not None:
+        return row[0]
+    data = gh.get_json(f"/repos/{repo}") or {}
+    spdx = (data.get("license") or {}).get("spdx_id") or None
+    conn.execute(
+        "INSERT OR REPLACE INTO repo_meta "
+        "(repo, license, primary_lang, stars, archived, default_branch) VALUES (?,?,?,?,?,?)",
+        (
+            repo,
+            spdx,
+            data.get("language"),
+            data.get("stargazers_count"),
+            int(bool(data.get("archived"))),
+            data.get("default_branch"),
+        ),
+    )
+    return spdx
+
+
+def _store_commit(
+    conn: sqlite3.Connection, gh: GitHub, repo: str, sha: str, body: bytes, license_: str | None
+) -> str:
+    """Store one fetched commit; return the status written to its row."""
+    commit = json.loads(body)
+    files = commit.get("files") or []
+    patch = "\n".join(
+        f"diff --git a/{f.get('filename')} b/{f.get('filename')}\n{f.get('patch') or ''}"
+        for f in files
+        if f.get("patch")
+    )
+    if not patch:
+        patch = _call_raw_diff(gh, repo, sha) or ""
+    sources = [f for f in files if is_source(f.get("filename") or "")]
+    message = (commit.get("commit") or {}).get("message") or ""
+    status = "ok" if files else "too_large"
+    conn.execute(
+        "INSERT OR REPLACE INTO patches "
+        "(repo, sha, status, subject, author_date, n_files, n_source_files, n_added, n_removed, "
+        "license, patch) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            repo,
+            sha,
+            status,
+            message.splitlines()[0][:300] if message else "",
+            ((commit.get("commit") or {}).get("author") or {}).get("date"),
+            len(files),
+            len(sources),
+            sum(f.get("additions") or 0 for f in files),
+            sum(f.get("deletions") or 0 for f in files),
+            license_,
+            patch[:400_000] or None,
+        ),
+    )
+    for f in sources if is_permissive_license(license_) else ():
+        if not f.get("patch"):
+            continue
+        name = f["filename"]
+        conn.execute(
+            "INSERT OR REPLACE INTO touched_sources "
+            "(repo, sha, file_path, language, additions, deletions) VALUES (?,?,?,?,?,?)",
+            (repo, sha, name, language_ext(name), f.get("additions") or 0, f.get("deletions") or 0),
+        )
+    return status
+
+
+def run(
+    db_path: Path,
+    max_commits: int = 0,
+    log=print,
+    catalog: Path | None = None,
+    gh: GitHub | None = None,
+) -> dict[str, int]:
+    """Fetch every pending commit; return how many rows ended in each status."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    patch_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(SCHEMA)
-    catalog = catalog or (db_path.parent / "advisories.duckdb")
+    catalog = catalog or existing_or_legacy(db_path.parent / "advisories.sqlite")
     if not catalog.is_file():
         raise SystemExit(f"catalogue not found: {catalog} (run collect_advisories.py first)")
     conn.execute("ATTACH DATABASE ? AS cat", [str(catalog)])
 
+    # `error` rows are transient failures from an earlier run: fetch them again.
     pending = conn.execute(
         """
         SELECT DISTINCT fc.repo, fc.sha
         FROM cat.fix_commits fc
         LEFT JOIN patches p ON p.repo = fc.repo AND p.sha = fc.sha
-        WHERE p.sha IS NULL
+        WHERE p.sha IS NULL OR p.status = 'error'
         ORDER BY fc.repo, fc.sha
         """
     ).fetchall()
@@ -191,137 +269,47 @@ def run(db_path: Path, patch_dir: Path, max_commits: int = 0, log=print, catalog
         pending = pending[:max_commits]
     log(f"{len(pending):,} commits to fetch")
 
-    gh = GitHub(token, log=log)
-    meta_cache: dict[str, dict] = {}
-    done = 0
+    if gh is None:
+        token, source = resolve_token()
+        log(f"token: {source}")
+        gh = GitHub(token, log=log)
+    outcome: dict[str, int] = {}
     started = time.time()
-    for repo, sha in pending:
-        meta = meta_cache.get(repo)
-        if meta is None:
-            meta = conn.execute(
-                "SELECT license, primary_lang, stars, archived, default_branch FROM repo_meta WHERE repo = ?",
-                [repo],
-            ).fetchone()
-            if meta is None:
-                data = gh.get_json(f"/repos/{repo}") or {}
-                lic = ((data.get("license") or {}).get("spdx_id")) or None
-                meta = (
-                    lic,
-                    data.get("language"),
-                    data.get("stargazers_count"),
-                    int(bool(data.get("archived"))),
-                    data.get("default_branch"),
-                )
-                conn.execute(
-                    "INSERT OR REPLACE INTO repo_meta "
-                    "(repo, license, primary_lang, stars, archived, default_branch) "
-                    "VALUES (?,?,?,?,?,?)",
-                    (repo, *meta),
-                )
-            meta_cache[repo] = {"license": meta[0]}
-        license_ = meta[0] if isinstance(meta, tuple) else meta.get("license")
-
+    for done, (repo, sha) in enumerate(pending, 1):
+        license_ = _repo_license(conn, gh, repo)
         status, body = gh.get(f"/repos/{repo}/commits/{sha}")
         code = getattr(status, "code", 200)
-        if code == 404:
+        stored = PERMANENT_STATUS.get(code) or ("error" if code >= 400 or not body else None)
+        if stored is None:
+            try:
+                stored = _store_commit(conn, gh, repo, sha, body, license_)
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                # One malformed payload must not stop the run; it is retried next time.
+                stored = "error"
+                log(f"    error on {repo}@{sha[:12]}: {type(exc).__name__}: {exc}")
+        if stored not in ("ok", "too_large"):
             conn.execute(
                 "INSERT OR REPLACE INTO patches (repo, sha, status, license) VALUES (?,?,?,?)",
-                (repo, sha, "not_found", license_),
+                (repo, sha, stored, license_),
             )
-            done += 1
-            continue
-        if code == 422:
-            conn.execute(
-                "INSERT OR REPLACE INTO patches (repo, sha, status, license) VALUES (?,?,?,?)",
-                (repo, sha, "unprocessable", license_),
-            )
-            done += 1
-            continue
-        if code >= 400 or not body:
-            conn.execute(
-                "INSERT OR REPLACE INTO patches (repo, sha, status, license) VALUES (?,?,?,?)",
-                (repo, sha, "error", license_),
-            )
-            done += 1
-            continue
-
-        try:
-            commit = json.loads(body)
-            files = commit.get("files") or []
-            patch = "\n".join(
-                f"diff --git a/{f.get('filename')} b/{f.get('filename')}\n{f.get('patch') or ''}"
-                for f in files
-                if f.get("patch")
-            )
-            if not files or all(not f.get("patch") for f in files):
-                patch = _call_raw_diff(gh, repo, sha) or ""
-
-            n_source = sum(
-                1
-                for f in files
-                if _lang_of(f.get("filename") or "") and not _is_vendored(f.get("filename") or "")
-            )
-            n_added = sum(f.get("additions") or 0 for f in files)
-            n_removed = sum(f.get("deletions") or 0 for f in files)
-            conn.execute(
-                "INSERT OR REPLACE INTO patches "
-                "(repo, sha, status, subject, author_date, n_files, n_source_files, n_added, n_removed, license, patch) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    repo,
-                    sha,
-                    "ok" if files else "too_large",
-                    (commit.get("commit") or {}).get("message", "").splitlines()[0][:300],
-                    ((commit.get("commit") or {}).get("author") or {}).get("date"),
-                    len(files),
-                    n_source,
-                    n_added,
-                    n_removed,
-                    license_,
-                    patch[:400_000] or None,
-                ),
-            )
-            if license_ in PERMISSIVE:
-                for f in files:
-                    fn = f.get("filename") or ""
-                    lang = _lang_of(fn)
-                    if not lang or _is_vendored(fn) or not f.get("patch"):
-                        continue
-                    conn.execute(
-                        "INSERT OR REPLACE INTO touched_sources "
-                        "(repo, sha, file_path, language, additions, deletions, pre_source, post_source) "
-                        "VALUES (?,?,?,?,?,?,?,?)",
-                        (
-                            repo, sha, fn, lang,
-                            f.get("additions") or 0, f.get("deletions") or 0,
-                            None,  # filled by the evaluate stage from the same API payload
-                            None,
-                        ),
-                    )
-        except Exception as exc:  # noqa: BLE001 - one bad commit must not stop the run
-            conn.execute(
-                "INSERT OR REPLACE INTO patches (repo, sha, status, license) VALUES (?,?,?,?)",
-                (repo, sha, "error", license_),
-            )
-            log(f"    error on {repo}@{sha[:12]}: {type(exc).__name__}: {exc}")
-        done += 1
+        outcome[stored] = outcome.get(stored, 0) + 1
         if done % 50 == 0:
             conn.commit()  # batch: one fsync per 50 commits rather than per row
             rate = done / max(time.time() - started, 1)
             eta = (len(pending) - done) / rate / 60 if rate else 0
             log(f"  {done:,}/{len(pending):,}  {rate * 3600:,.0f}/h  eta {eta:,.0f} min")
     conn.commit()
+    conn.close()
+    return outcome
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--db", default="cve/patches.duckdb")
-    parser.add_argument("--out-dir", default="cve")
+    parser.add_argument("--db", default="cve/patches.sqlite")
     parser.add_argument("--max-commits", type=int, default=0)
     args = parser.parse_args(argv)
-    run(Path(args.db), Path(args.out_dir), max_commits=args.max_commits)
+    outcome = run(existing_or_legacy(Path(args.db)), max_commits=args.max_commits)
+    print(", ".join(f"{status}: {count:,}" for status, count in sorted(outcome.items())))
     return 0
 
 

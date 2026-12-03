@@ -1,20 +1,31 @@
 # CVE corpus: plan
 
-Replacing the seeded corpus with every fix the ecosystem actually shipped, because a seeded
-corpus of hand-picked repos cannot produce external ground truth and every weakness the
-independent audit found (#22 mis-links, #23 lost relations, #24 self-tests, #26 saturated
-benchmark) is a consequence of that.
+A seeded corpus of hand-picked repos cannot produce external ground truth, and the weaknesses
+the independent audit found (#22 mis-links, #23 lost relations, #24 self-tests, #26 saturated
+benchmark) follow from that. This corpus is built from fixes other people shipped: every
+GitHub-reviewed security advisory that links a fix commit.
+
+It is not every fix ever shipped. GitHub reviews advisories for package ecosystems (npm, pip,
+Composer, Maven, Go, Rust, RubyGems, NuGet and a few smaller ones); C and C++ projects and
+unreviewed CVEs are out of scope until another source is added.
 
 ## Stages
 
-| # | Stage | Output | Answers |
+| # | Stage | Output (under the git-ignored `cve/`) | Answers |
 | - | ----- | ------ | ------- |
-| 1 | **Collect** every GitHub-reviewed advisory | `cve/advisories.jsonl`, `cve/advisories.duckdb`, `cve/coverage.json` | How big is the labelled universe, and how much of it has a fix commit? |
-| 2 | **Archive** each fixing commit's diff, honouring ADR-7 licences | `cve/patches.duckdb`, `cve/blobs/` | For each CVE: the pre-fix source, the post-fix source, and the added guard. |
-| 3 | **Blind evaluate** `query-by-code` on pre-fix code | `cve/eval.json`, `cve/eval.md` | Does the catalog retrieve the right card for a real, independently-labelled vulnerability? |
-| 4 | **Grow the catalog** and re-cluster | `cve/candidate_invariants.jsonl` | Which new patterns/cards the corpus demands, ranked by CVE support. |
+| 1 | **Collect** every GitHub-reviewed advisory | `advisories.jsonl`, `advisories.sqlite`, `coverage.json` | How big is the labelled universe, and how much of it has a fix commit? |
+| 2 | **Archive** each fix commit's diff and its repository's licence | `patches.sqlite` | For each fix: what changed, how much, and under which licence. |
+| 3 | **Blind evaluate** `query-by-code` on pre-fix code | `eval.json`, `eval_summary.json`, `eval.md` | How often does the catalog retrieve a relevant card for real vulnerable code, and how often does it answer confidently on code no card covers? |
+| 4 | **Abstention** at matched false-positive rates | `abstention.json`, `abstention.md` | At a false-positive rate a developer would accept, how much does the catalog answer and how often is it right? |
+| 5 | **Mine guards and grow the catalog** (not started) | — | Which new patterns and cards the corpus demands, ranked by CVE support. |
 
-Stage 1 runs first and is the only one that touches GitHub's API. Stages 2–4 consume its tables.
+Stages 1 and 2 call GitHub's API: about 380 pages, then one call per commit and one per
+repository, about 33,000 in all (some six to seven hours at the authenticated rate limit).
+Stage 3 reads the archive; stage 4 reads stage 3's `eval.json`. Stage 5 needs whole pre- and
+post-fix files, which the archive does not hold.
+
+The tables are SQLite files. Summaries of the last full run are committed under
+`cve_corpus/results/`; see the note there on which method produced them.
 
 ## Stage 1 invariants
 
@@ -22,26 +33,33 @@ Stage 1 runs first and is the only one that touches GitHub's API. Stages 2–4 c
   endpoint and returns page 1 forever, which is how a "full" crawl can silently hold 101 rows.
 * Classify each advisory into exactly one bucket:
 
-  | bucket | meaning | size (last full run) |
+  | bucket | meaning | size (run of 2026-12-03) |
   | --- | --- | ---: |
-  | `has_commit` | description/references contain a GitHub `/commit/<sha>` URL | 21,090 of 38,229 (55.2%) |
-  | `pr_only` | only a `/pull/` link: fix not locatable without a mapper | 1,989 (5.2%) |
-  | `small_no_link` | the advisory itself says the fix is too small to demonstrate | 134 (0.4%) |
-  | `no_link` | no code link at all: needs CVE→repo mapping | 15,016 (39.3%) |
+  | `has_commit` | description/references contain a GitHub `/commit/<sha>` URL | 21,091 of 38,230 (55.2%) |
+  | `no_link` | no code link at all: needs CVE→repo mapping | 15,094 (39.5%) |
+  | `pr_only` | only a `/pull/` link: fix not locatable without a mapper | 1,988 (5.2%) |
+  | `small_no_link` | the advisory itself says the fix is too small to demonstrate | 57 (0.1%) |
 
-* One row per `(repo, sha, ghsa_id)`: 26,862 unique commits land in 5,828 repositories.
-* CVE count is reported alongside advisory count; the two are not interchangeable (~1.1
-  advisories per CVE).
+* One row per `(repo, sha, ghsa_id)`: 26,864 unique commits in 5,979 repositories.
+* CVE count is reported alongside advisory count; the two are not interchangeable (33,440
+  distinct CVEs for 38,230 advisories).
 
 ## Decision: what "all" means
 
 We index **all** fix-linked advisories. We do **not** claim a card for each: stage 3 reports
-retrieval against today's 20 cards (honest, low), and stage 4 shows what the corpus *would*
-support if the taxonomy grew to meet it. Conflating the two is how the original
+retrieval against today's 20 cards (honest, low), and fixes whose CWE maps to no card are
+reported as *uncovered*, not scored as misses. Conflating the two is how the original
 "100% Recall@1" figure was produced.
+
+A CWE is mapped to a card only when the weakness is a violation of that card's invariant
+(`CWE_TO_CARD` in `collect_advisories.py`, with the rejected mappings listed beside it). The
+label is coarse either way: it names the class of the bug, not the invariant the code needed.
 
 ## Licence policy (ADR-7, unchanged)
 
-Raw source is stored only for repositories on the permissive allow-list; the licence is
-resolved at archive time via the repository API, not from the advisory. Everything else is
-kept as an identifier-abstracted shape plus a permalink.
+The licence is resolved at archive time via the repository API, not from the advisory.
+
+The local archive stores the diff of every fix commit whatever the licence, and a diff is
+verbatim source. It therefore stays local: `cve/` is git-ignored and must not be published.
+Only what ADR-7 allows may leave it for the catalog: raw source from repositories on the
+permissive allow-list, and an identifier-abstracted shape plus a permalink for everything else.

@@ -1,7 +1,7 @@
-"""Enumerate every GitHub-reviewed security advisory into a DuckDB table.
+"""Enumerate every GitHub-reviewed security advisory into a SQLite table.
 
 Collection stage of the CVE corpus (see `CVE_CORPUS_PLAN.md`). This is the first of four
-stages; the outputs are `cve/advisories.duckdb` (enumerated advisories + one row per fix
+stages; the outputs are `cve/advisories.sqlite` (enumerated advisories + one row per fix
 commit) and `cve/coverage.json` (the coverage table by CWE and by existing catalog card).
 
 Design notes:
@@ -14,6 +14,9 @@ Design notes:
   `/commit/<sha>` URL. A `/pull/`-only link is a weaker signal and counted separately.
 * Nothing is judged here beyond "does a link exist". Whether a commit is mineable (permissive
   licence, touches source, states a relation) is decided by the archive stage.
+* Scope: GitHub's reviewed advisories cover package ecosystems (npm, pip, Maven, Go, ...).
+  C and C++ projects, and CVEs GitHub has not reviewed, are not in this corpus.
+* The tables are SQLite files (`advisories.sqlite`), read with the standard library.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import re
 import sqlite3
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -51,24 +55,23 @@ SMALL_FIX_RE = re.compile(
     re.IGNORECASE,
 )
 
-#: CWE -> catalog card (invariant_id), when the CWE maps onto an existing pattern.
+#: CWE -> catalog card (invariant_id). Only CWEs whose weakness *is* a violation of the card's
+#: invariant are listed; this is the relevance label of the blind evaluation, so a loose
+#: entry turns word overlap into a "hit". Still coarse: CWE-770 covers size caps as well as
+#: rate limits. Deliberately not mapped, because the card states a different property:
+#:
+#: * CWE-400 (resource exhaustion) is not `allocation.capacity_and_disjoint_bookings`.
+#: * CWE-502 (deserialising untrusted data) and CWE-838 are not a codec round-trip law.
+#: * CWE-601 (open redirect) is not tenant isolation.
+#: * CWE-190/191/1339 (integer and precision errors) are not non-negative balances.
+#: * CWE-287/306 (missing or broken authentication) are not capability revocation.
 CWE_TO_CARD = {
     "CWE-863": "auth.no_privilege_escalation",
     "CWE-862": "auth.no_privilege_escalation",
-    "CWE-287": "auth.capability_revocation",
-    "CWE-306": "auth.capability_revocation",
     "CWE-613": "auth.capability_revocation",
     "CWE-639": "auth.tenant_isolation",
     "CWE-566": "auth.tenant_isolation",
     "CWE-770": "discovered.rate_limit_token_bucket",
-    "CWE-400": "allocation.capacity_and_disjoint_bookings",
-    "CWE-770": "discovered.rate_limit_token_bucket",
-    "CWE-190": "ledger.non_negative_balances",
-    "CWE-191": "ledger.non_negative_balances",
-    "CWE-1339": "ledger.non_negative_balances",
-    "CWE-601": "auth.tenant_isolation",
-    "CWE-838": "storage.codec_roundtrip_and_wal",
-    "CWE-502": "storage.codec_roundtrip_and_wal",
 }
 
 #: CWE -> the structural pattern from InvariantDB.Core.Patterns it exercises, for CWEs that
@@ -84,9 +87,6 @@ CWE_TO_PATTERN = {
     "CWE-200": "Frame / non-leak (candidate)",
     "CWE-20": "Referential (candidate)",
     "CWE-400": "Bounded (candidate)",
-    "CWE-770": "Bounded (candidate)",
-    "CWE-863": "Bounded (candidate)",
-    "CWE-862": "Referential (candidate)",
 }
 
 
@@ -111,12 +111,22 @@ def resolve_token() -> tuple[str | None, str]:
     return None, "unauthenticated"
 
 
+def existing_or_legacy(path: Path) -> Path:
+    """`path`, or its pre-rename `.duckdb` twin when only that exists.
+
+    The tables were first written with a `.duckdb` suffix although they are SQLite files; an
+    archive built then keeps working without a rename.
+    """
+    legacy = path.with_suffix(".duckdb")
+    return legacy if not path.exists() and legacy.exists() else path
+
+
 def _request(url: str, token: str | None) -> tuple[dict, bytes]:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "invariant-db-cve-corpus"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310 - fixed https hosts
+    with urllib.request.urlopen(req, timeout=120) as resp:
         # email.message.Message is case-insensitive; a plain dict is not (GitHub sends `Link`).
         return resp.headers, resp.read()
 
@@ -144,11 +154,11 @@ def fetch_all_advisories(
     pages = 0
     with dump_path.open("w", encoding="utf-8") as dump:
         while url:
-            for attempt in range(6):
+            for _attempt in range(6):
                 try:
                     headers, body = _request(url, token)
                     break
-                except urllib.error.HTTPError as exc:  # type: ignore[attr-defined]
+                except urllib.error.HTTPError as exc:
                     if exc.code in (403, 429):
                         reset = int(exc.headers.get("x-ratelimit-reset") or 0)
                         wait = max(10, reset - int(time.time()) + 5)
@@ -167,7 +177,7 @@ def fetch_all_advisories(
             advisories.extend(page)
             pages += 1
             if pages % 50 == 0:
-                log(f"  {pages} pages, {len(advisories):,} advisories", )
+                log(f"  {pages} pages, {len(advisories):,} advisories")
             url = _next_link(headers.get("link"))
             if max_pages and pages >= max_pages:
                 url = None
@@ -206,7 +216,9 @@ def classify(adv: dict) -> tuple[str, list[tuple[str, str]]]:
     Buckets: `has_commit`, `pr_only`, `small_no_link`, `no_link`.
     """
     text = _blob(adv)
-    commits = list(dict.fromkeys((m.group(1).lower(), m.group(2).lower()) for m in COMMIT_RE.finditer(text)))
+    commits = list(
+        dict.fromkeys((m.group(1).lower(), m.group(2).lower()) for m in COMMIT_RE.finditer(text))
+    )
     if commits:
         return "has_commit", commits
     if PR_RE.search(text):
@@ -366,14 +378,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.from_jsonl:
         dump = out / "advisories.jsonl"
-        advisories = [json.loads(line) for line in dump.read_text(encoding="utf-8").splitlines() if line]
+        lines = dump.read_text(encoding="utf-8").splitlines()
+        advisories = [json.loads(line) for line in lines if line]
         print(f"  reclassified {len(advisories):,} advisories from {dump}")
     else:
         advisories = fetch_all_advisories(
             token, out / "advisories.jsonl", max_pages=args.limit_pages
         )
 
-    buckets = write_db(advisories, out / "advisories.duckdb")
+    buckets = write_db(advisories, out / "advisories.sqlite")
     cov = coverage(advisories)
     cov["bucket_totals"] = buckets
     cov["total_advisories"] = len(advisories)
