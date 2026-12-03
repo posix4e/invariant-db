@@ -1,5 +1,7 @@
 """Tests for the hybrid Autogram + BM25 (+ optional vector) ranker and VSS materialization."""
 
+import json
+import math
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,8 @@ from invariant_miner.query import (
     CONCEPT_LEXICON,
     CONFIDENCE_THRESHOLD,
     DOMAIN_SIGNAL_KEYWORDS,
+    QUERY_SIZE_REFERENCE,
+    SCORE_HALF_SATURATION,
     extract_code_signals,
     hybrid_query,
     materialize_vss_table,
@@ -128,12 +132,108 @@ def test_scores_are_comparable_across_queries(conn) -> None:
     assert weak_top < CONFIDENCE_THRESHOLD <= strong["results"][0]["score"]
     assert strong["confidence_threshold"] == CONFIDENCE_THRESHOLD
 
-    # More matching evidence must never lower the score of the same card.
+    # Below the reference size nothing is scaled for length, so more matching evidence
+    # never lowers the score of the same card.
     target = "ledger.non_negative_balances"
     short = {h["id"]: h for h in hybrid_query(conn, "balance", limit=50)}
     longer = {h["id"]: h for h in hybrid_query(conn, "balance overdraft withdraw", limit=50)}
     assert target in short and target in longer
     assert longer[target]["score"] > short[target]["score"]
+
+
+def _query_size(text: str) -> float:
+    weights = query_mod._query_weights(query_mod._analyze(text))
+    return sum(w for term, w in weights.items() if not term.startswith("~"))
+
+
+def _short_negatives() -> list[str]:
+    fixtures = json.loads((REPO_ROOT / "benchmarks" / "fixtures.json").read_text("utf-8"))
+    return [fx["code"] for fx in fixtures if fx["split"] == "negative"]
+
+
+def test_length_scale_is_one_up_to_the_reference_size_then_a_square_root() -> None:
+    """Small queries score on raw evidence; larger ones are scaled by sqrt(reference/size)."""
+    scale = query_mod._length_scale
+    assert scale({}) == 1.0
+    assert scale({"balance": 1.0}) == 1.0
+    assert scale({f"t{i}": 1.0 for i in range(int(QUERY_SIZE_REFERENCE))}) == 1.0
+    four_times = {f"t{i}": 1.0 for i in range(int(4 * QUERY_SIZE_REFERENCE))}
+    assert scale(four_times) == pytest.approx(0.5)
+    # Concept keys are a second route to credit for a token already counted, not more query.
+    assert scale({**four_times, "~balance": 0.8, "~fee": 0.8}) == pytest.approx(0.5)
+    # A generic code word adds as little to the size as it can add to the evidence.
+    generic = {f"g{i}": query_mod.GENERIC_WEIGHT for i in range(20)}
+    assert sum(generic.values()) < QUERY_SIZE_REFERENCE and scale(generic) == 1.0
+
+
+def test_score_is_the_squashed_evidence_scaled_for_query_size(conn) -> None:
+    """`score` follows from `bm25_score` and the query's size alone, on short and long queries."""
+    long_query = LEDGER_SNIPPET + "\n" + "\n".join(_short_negatives()[:12])
+    assert _query_size(LEDGER_SNIPPET) <= QUERY_SIZE_REFERENCE < _query_size(long_query)
+    for text in (LEDGER_SNIPPET, long_query):
+        scale = math.sqrt(QUERY_SIZE_REFERENCE / max(_query_size(text), QUERY_SIZE_REFERENCE))
+        hits = hybrid_query(conn, text, limit=50)
+        assert hits
+        for hit in hits:
+            evidence = hit["bm25_score"] * scale
+            expected = evidence / (evidence + SCORE_HALF_SATURATION)
+            assert hit["score"] == pytest.approx(expected, abs=2e-4)
+            assert hit["confident"] == (hit["score"] >= CONFIDENCE_THRESHOLD)
+
+
+def test_length_scaling_never_changes_the_order_of_hits(conn) -> None:
+    """The scale is one number per query, so hits stay ordered by their raw evidence."""
+    long_query = "\n".join(_short_negatives()[:20]) + "\n" + LEDGER_SNIPPET
+    hits = hybrid_query(conn, long_query, limit=50)
+    assert len(hits) > 5
+    raw = [h["bm25_score"] for h in hits]
+    assert raw == sorted(raw, reverse=True)
+    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+
+
+def test_unrelated_code_does_not_gain_confidence_with_length(conn) -> None:
+    """Joining unrelated snippets into one long query must not make it look confident.
+
+    The benchmark's short negatives are joined k at a time. With the raw evidence, which is
+    what the score was before it was normalised for query size, every query of 8 joined
+    negatives was confident; the normalised score must stay as rare at 8 as it is at 1.
+    """
+    negatives = _short_negatives()
+    assert len(negatives) >= 40
+
+    def confident_rates(k: int) -> tuple[float, float]:
+        chunks = ["\n".join(negatives[i : i + k]) for i in range(0, len(negatives) - k + 1, k)]
+        normalised = raw = 0
+        for chunk in chunks:
+            top = hybrid_query(conn, chunk, include_unmapped_clusters=False, limit=1)
+            if not top:
+                continue
+            normalised += top[0]["confident"]
+            evidence = top[0]["bm25_score"]
+            raw += evidence / (evidence + SCORE_HALF_SATURATION) >= CONFIDENCE_THRESHOLD
+        return normalised / len(chunks), raw / len(chunks)
+
+    rates = {k: confident_rates(k) for k in (1, 2, 4, 8)}
+    for k, (normalised, _raw) in rates.items():
+        assert normalised <= 0.10, (k, rates)
+    assert rates[8][0] <= rates[1][0], rates
+    # The defect this guards against: without normalisation, length alone buys confidence.
+    assert rates[8][1] >= 0.8 > rates[1][1], rates
+
+
+def test_a_long_query_that_is_on_topic_throughout_stays_confident(conn) -> None:
+    """Normalisation must not cost a long query its confidence when all of it is relevant."""
+    fixtures = json.loads((REPO_ROOT / "benchmarks" / "fixtures.json").read_text("utf-8"))
+    target = "consensus.quorum_agreement"
+    on_topic = "\n".join(
+        fx["code"]
+        for fx in fixtures
+        if fx["split"] == "paraphrase" and fx["expected_invariants"][0] == target
+    )
+    assert _query_size(on_topic) > 3 * QUERY_SIZE_REFERENCE
+    report = suggest_invariants(conn, on_topic, include_unmapped_clusters=False, limit=3)
+    assert report["no_confident_match"] is False
+    assert report["results"][0]["id"] == target and report["results"][0]["confident"]
 
 
 def test_score_does_not_depend_on_filters_or_on_including_clusters(conn) -> None:

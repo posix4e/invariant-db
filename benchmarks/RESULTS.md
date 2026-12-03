@@ -5,10 +5,11 @@ hand: change the fixtures or the ranker and regenerate. -->
 
 ## Read this first
 
-- Every fixture was written with the catalog cards in view: by the maintainers, by
-  the auditor of issue #26, and by one further author working from the card list.
-  **None of them is blind-labelled**, none is code sampled independently of the
-  cards, and no expected answer was checked by a second labeller.
+- Every positive fixture and every short negative was written with the catalog cards
+  in view: by the maintainers, by the auditor of issue #26, and by one further author
+  working from the card list. The long negatives are model-written files on assigned
+  topics. **None of them is blind-labelled**, none is code sampled from real
+  repositories, and no expected answer was checked by a second labeller.
 - The sets are **small**. Intervals below are 95% Wilson intervals, and they are wide.
 - The `lexical` split shares vocabulary with the cards it is scored against. A high
   number there shows that keyword lookup works and nothing more.
@@ -22,12 +23,14 @@ hand: change the fixtures or the ranker and regenerate. -->
 | `lexical` | 18 | 20 of 20 (at least 1 each) | 53% (25%–100%) | The original fixtures. They were written next to the cards and share their vocabulary, so this split measures keyword lookup, not generalisation. |
 | `paraphrase` | 72 | 20 of 20 (at least 3 each) | 8% (0%–36%) | Snippets that state the same invariants in ordinary vocabulary and avoid the cards' trigger words. |
 | `negative` | 40 | n/a | n/a | Code to which none of the canonical invariants applies. |
+| `negative_long` | 20 files, 300 queries | n/a | n/a | Whole source files to which none of the canonical invariants applies, queried in windows of 25, 50, 100 and 200 lines to check that confidence does not depend on how much text is in the query. |
 
 "Query tokens found in the expected card" is, per fixture, the share of the query's distinct identifier tokens (shared tokenizer, no stemming) that also occur in the text of an expected card. `--per-fixture` prints the value for every fixture.
 
 Where the fixtures come from (`source` in `fixtures.json`):
 
 - `auditor` (24 paraphrase, 4 negative): written by the independent auditor (issue #26) to be hard; visible while the concept lexicon was written.
+- `generated` (20 negative_long): original code written for the `negative_long` split by a language model that was given a topic and the subject areas to stay away from; it saw neither the cards, the concept lexicon nor the ranker, and the files were scored only after the length normalisation and the threshold were fixed.
 - `independent` (48 paraphrase, 24 negative): written from the card list alone by an author with no access to the ranker or the concept lexicon, and read only after both were frozen.
 - `maintainer` (18 lexical, 12 negative): written by the maintainers, who also wrote the ranker (the original lexical fixtures, and a few negatives used while building the ranker).
 
@@ -63,7 +66,7 @@ The top 3 hybrid results contain an expected exception keyword on 1.000 of these
 | BM25 only (no concept lexicon) | 0.208 (0.13–0.32) | 0.361 | 0.458 | 0.300 |
 | Hybrid: BM25 + concept lexicon, canonical tier (`--no-clusters`) | 0.681 (0.57–0.78) | 0.875 | 0.917 | 0.780 |
 | Hybrid incl. Tier 2 clusters (CLI/MCP default) | 0.500 (0.39–0.61) | 0.708 | 0.764 | 0.612 |
-| Hybrid + card-fitted LSA vectors (Python API only) | 0.486 (0.37–0.60) | 0.833 | 0.903 | 0.668 |
+| Hybrid + card-fitted LSA vectors (Python API only) | 0.486 (0.37–0.60) | 0.833 | 0.903 | 0.670 |
 
 By fixture source. Only the `independent` row was unseen while the lexicon was
 written; the gap between the rows is the lexicon's fit to queries its author saw.
@@ -75,30 +78,30 @@ written; the gap between the rows is the lexicon's fit to queries its author saw
 
 ## Abstention: the `negative` split and the confidence threshold
 
-Every hit carries a `score` in [0, 1) that is a fixed function of its BM25 evidence, with no per-query normalisation. A hit is `confident` when its score reaches **0.5**. When no returned hit is confident the tool reports `no_confident_match: true`; the hits it still lists are leads.
+Every hit carries a `score` in [0, 1) that is a fixed function of its BM25 evidence and of the size of the query: above a reference size the evidence is divided by the square root of the query's relative size, which leaves the lexical ranking as it was (see "Query length" below). A hit is `confident` when its score reaches **0.5**. When no returned hit is confident the tool reports `no_confident_match: true`; the hits it still lists are leads.
 
-How the threshold was chosen: the lowest two-decimal score at which at most 5% of the negative split still gets a canonical hit at or above it (40 fixtures). On this run that rule gives 0.5; the value compiled into `invariant_miner.query.CONFIDENCE_THRESHOLD` is 0.5. This is an in-sample choice. Choosing the threshold without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40.
+How the threshold was chosen: the lowest two-decimal score at which at most 5% of the negative split still gets a canonical hit at or above it (40 fixtures). On this run that rule gives 0.47; the value compiled into `invariant_miner.query.CONFIDENCE_THRESHOLD` is 0.5. This is an in-sample choice. Choosing the threshold without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. The compiled value is never looser than the rule and may be stricter; the `negative_long` split is not used to choose it.
 
-An earlier threshold of 0.4 was fixed from the 16 `maintainer` and `auditor` negatives alone, where it produced 0 false positives. On the 24 `independent` negatives, read afterwards, it produced 9. A threshold calibrated on a handful of negatives does not transfer; expect the current one to be optimistic too.
+An earlier threshold of 0.4 was fixed from the 16 `maintainer` and `auditor` negatives alone. With the current scoring it gives 0 false positives on those and 6 on the 24 `independent` negatives, which were read only afterwards. A threshold calibrated on a handful of negatives does not transfer; expect the current one to be optimistic too.
 
 False positives at 0.5 (a confident hit on code with no applicable invariant):
 
 | Negatives | Canonical tier: false positives (rate, 95% CI) | With Tier 2 clusters: false positives (rate, 95% CI) |
 | --- | ---: | ---: |
 | `auditor` | 0 of 4 (0.000, 0.00–0.49) | 0 of 4 (0.000, 0.00–0.49) |
-| `independent` | 2 of 24 (0.083, 0.02–0.26) | 7 of 24 (0.292, 0.15–0.49) |
+| `independent` | 1 of 24 (0.042, 0.01–0.20) | 4 of 24 (0.167, 0.07–0.36) |
 | `maintainer` | 0 of 12 (0.000, 0.00–0.24) | 1 of 12 (0.083, 0.01–0.35) |
-| all | 2 of 40 (0.050, 0.01–0.17) | 8 of 40 (0.200, 0.10–0.35) |
+| all | 1 of 40 (0.025, 0.00–0.13) | 5 of 40 (0.125, 0.05–0.26) |
 
 What the threshold costs on positives, and the precision and recall of abstention
 (abstaining is correct only on negatives):
 
 | Positives | Tier | Positives answered | Answered and correct at rank 1 | Precision of a confident top hit | Abstention precision | Abstention recall |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `lexical` | canonical | 1.000 | 0.944 | 0.850 | 1.000 | 0.950 |
-| `lexical` | canonical + Tier 2 | 1.000 | 0.944 | 0.654 | 1.000 | 0.800 |
-| `paraphrase` | canonical | 0.569 | 0.472 | 0.791 | 0.551 | 0.950 |
-| `paraphrase` | canonical + Tier 2 | 0.681 | 0.431 | 0.544 | 0.582 | 0.800 |
+| `lexical` | canonical | 1.000 | 0.944 | 0.895 | 1.000 | 0.975 |
+| `lexical` | canonical + Tier 2 | 1.000 | 0.944 | 0.739 | 1.000 | 0.875 |
+| `paraphrase` | canonical | 0.556 | 0.472 | 0.829 | 0.549 | 0.975 |
+| `paraphrase` | canonical + Tier 2 | 0.639 | 0.431 | 0.608 | 0.574 | 0.875 |
 
 "Positives answered" is the share of positive fixtures on which the tool did not abstain. "Precision of a confident top hit" counts, over the positives of that split plus all negatives, how often a confident rank-1 hit is an expected invariant.
 
@@ -107,18 +110,38 @@ Other thresholds, canonical tier (counts of fixtures):
 | Threshold | Negatives with a confident hit | `paraphrase` answered | ... of which correct at rank 1 | `lexical` answered | ... of which correct at rank 1 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0.30 | 19 of 40 | 67 of 72 | 48 | 18 of 18 | 17 |
-| 0.35 | 17 of 40 | 63 of 72 | 44 | 18 of 18 | 17 |
-| 0.40 | 9 of 40 | 60 of 72 | 41 | 18 of 18 | 17 |
-| 0.45 | 4 of 40 | 50 of 72 | 36 | 18 of 18 | 17 |
-| 0.50 (in use) | 2 of 40 | 41 of 72 | 34 | 18 of 18 | 17 |
-| 0.55 | 1 of 40 | 38 of 72 | 32 | 18 of 18 | 17 |
-| 0.60 | 0 of 40 | 23 of 72 | 21 | 18 of 18 | 17 |
+| 0.35 | 15 of 40 | 62 of 72 | 44 | 18 of 18 | 17 |
+| 0.40 | 6 of 40 | 54 of 72 | 40 | 18 of 18 | 17 |
+| 0.45 | 4 of 40 | 46 of 72 | 36 | 18 of 18 | 17 |
+| 0.50 (in use) | 1 of 40 | 40 of 72 | 34 | 18 of 18 | 17 |
+| 0.55 | 0 of 40 | 28 of 72 | 25 | 18 of 18 | 17 |
+| 0.60 | 0 of 40 | 19 of 72 | 17 | 18 of 18 | 17 |
+
+## Query length: the `negative_long` split
+
+BM25 evidence is a sum over the query's terms, so a longer query collects more of it whether or not a card applies. The ranker corrects for this (`QUERY_SIZE_REFERENCE` in `invariant_miner/query.py`); this split checks the result. It holds 20 source files (c, go, java, javascript, kotlin, python, ruby, rust, typescript) on subjects no card covers. The first 200 lines of each file are cut into consecutive windows of each length below, so every row covers the same text and only the amount of text per query differs.
+
+Confident hits at 0.5 on unrelated code, by query length (count, rate, 95% CI):
+
+| Lines per query | Queries | Distinct identifier tokens (median) | Canonical tier | With Tier 2 clusters | Canonical tier, without length normalisation |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `negative` split (one statement) | 40 | n/a | 1 of 40 (0.025, 0.00–0.13) | 5 of 40 (0.125, 0.05–0.26) | n/a |
+| 25 | 160 | 47 | 3 of 160 (0.019, 0.01–0.05) | 16 of 160 (0.100, 0.06–0.16) | 93 of 160 (0.581, 0.50–0.65) |
+| 50 | 80 | 82 | 2 of 80 (0.025, 0.01–0.09) | 5 of 80 (0.062, 0.03–0.14) | 72 of 80 (0.900, 0.81–0.95) |
+| 100 | 40 | 137 | 1 of 40 (0.025, 0.00–0.13) | 3 of 40 (0.075, 0.03–0.20) | 40 of 40 (1.000, 0.91–1.00) |
+| 200 | 20 | 217 | 1 of 20 (0.050, 0.01–0.24) | 2 of 20 (0.100, 0.03–0.30) | 20 of 20 (1.000, 0.84–1.00) |
+
+The last column applies the same threshold to the raw `bm25_score` of the same top hit, which is what the ranker did before it normalised for length: it shows the defect, and that this split detects it. The threshold was calibrated on the `negative` split only, so the normalised columns are a check of that threshold on longer queries, not a fit to them.
 
 ## Limits of this benchmark
 
-- Fixtures are function-sized snippets. Scores add up over matching terms, so a
-  whole file accumulates incidental matches; the threshold was not calibrated for
-  that.
+- Positive fixtures are one statement or one small function each. There is no long
+  positive split, so this file does not measure how often a relevant passage is
+  still answered when it arrives inside a long query. Length normalisation makes
+  that less likely, on purpose: a few matching lines in a long unrelated file score
+  like incidental matches.
+- The `negative_long` files are model-written, not sampled from real
+  repositories, and each length has few queries. Read the intervals, not the rates.
 - The concept lexicon, the list of generic code words and the `auditor` and
   `maintainer` fixtures were all in view while the ranker was built. The `independent`
   fixtures were not, but their author had read the cards, and the confidence

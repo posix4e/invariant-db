@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from benchmarks.eval_recall import (
     CALIBRATION_MAX_FPR,
+    LONG_NEGATIVE_LENGTHS,
+    LONG_NEGATIVE_SPLIT,
     METHODS,
     evaluate,
     render_results_markdown,
@@ -35,13 +37,13 @@ def _canonical_ids() -> set[str]:
     return {json.loads(line)["invariant_id"] for line in lines if line.strip()}
 
 
-def test_fixture_file_has_the_three_splits_with_enough_coverage(fixtures) -> None:
+def test_fixture_file_has_the_splits_with_enough_coverage(fixtures) -> None:
     ids = [fx["id"] for fx in fixtures]
     assert len(ids) == len(set(ids))
     by_split: dict[str, list[dict]] = {}
     for fx in fixtures:
-        assert fx["split"] in {"lexical", "paraphrase", "negative"}, fx["id"]
-        assert fx["source"] in {"maintainer", "auditor", "independent"}, fx["id"]
+        assert fx["split"] in {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT}, fx["id"]
+        assert fx["source"] in {"maintainer", "auditor", "independent", "generated"}, fx["id"]
         assert fx["code"].strip()
         by_split.setdefault(fx["split"], []).append(fx)
 
@@ -67,9 +69,20 @@ def test_fixture_file_has_the_three_splits_with_enough_coverage(fixtures) -> Non
     assert sum(fx["source"] == "independent" for fx in by_split["paraphrase"]) >= 40
     assert sum(fx["source"] == "independent" for fx in by_split["negative"]) >= 20
 
+    # The long negatives are whole files: every one must reach the longest query length,
+    # and no two may be the same text.
+    long_negatives = by_split[LONG_NEGATIVE_SPLIT]
+    assert len(long_negatives) >= 16
+    assert len({fx["code"] for fx in long_negatives}) == len(long_negatives)
+    assert len({fx["language"] for fx in long_negatives}) >= 5
+    for fx in long_negatives:
+        assert fx["expected_invariants"] == [], fx["id"]
+        assert fx["source"] == "generated", fx["id"]
+        assert len(fx["code"].splitlines()) >= max(LONG_NEGATIVE_LENGTHS), fx["id"]
+
 
 def test_report_structure(report) -> None:
-    assert set(report["splits"]) == {"lexical", "paraphrase", "negative"}
+    assert set(report["splits"]) == {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT}
     assert report["num_tasks"] == sum(s["num_tasks"] for s in report["splits"].values())
     assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
     for split in ("lexical", "paraphrase"):
@@ -150,6 +163,54 @@ def test_negative_split_false_positive_rate_stays_bounded(report) -> None:
     assert CONFIDENCE_THRESHOLD >= calibration["suggested_threshold"] - 0.05
 
 
+def test_confidence_on_unrelated_code_does_not_rise_with_query_length(report) -> None:
+    """The same unrelated text, queried 25 to 200 lines at a time, stays unconfident.
+
+    Bound: twice the calibration target at every length, as for the short negatives, and
+    the longest queries no more often confident than the shortest. The threshold is not
+    fitted to this split, so this is a check that it transfers across lengths.
+    """
+    long_neg = report["splits"][LONG_NEGATIVE_SPLIT]
+    assert set(long_neg["by_length"]) == {str(n) for n in LONG_NEGATIVE_LENGTHS}
+    span = max(LONG_NEGATIVE_LENGTHS)
+    assert long_neg["lines_used"] == span
+
+    rates = {}
+    for length in LONG_NEGATIVE_LENGTHS:
+        entry = long_neg["by_length"][str(length)]
+        # Every length covers the same lines of every file.
+        assert entry["windows"] == long_neg["num_tasks"] * (span // length)
+        canonical = entry["methods"]["hybrid"]
+        assert canonical["num_tasks"] == entry["windows"]
+        assert canonical["false_positive_rate"] <= 2 * CALIBRATION_MAX_FPR, (length, canonical)
+        rates[length] = canonical["false_positive_rate"]
+    shortest, longest = min(LONG_NEGATIVE_LENGTHS), max(LONG_NEGATIVE_LENGTHS)
+    assert rates[longest] <= rates[shortest] + CALIBRATION_MAX_FPR, rates
+
+    # Query size really grows across the rows, and without the ranker's normalisation the
+    # same hits would be called confident more and more often: the split detects the defect.
+    tokens = [long_neg["by_length"][str(n)]["median_tokens"] for n in LONG_NEGATIVE_LENGTHS]
+    assert tokens == sorted(tokens) and tokens[-1] > 3 * tokens[0]
+    raw = [
+        long_neg["by_length"][str(n)]["unnormalised"]["hybrid"]["false_positive_rate"]
+        for n in LONG_NEGATIVE_LENGTHS
+    ]
+    assert raw[-1] >= 0.5 and raw[-1] > raw[0] + 0.3, raw
+
+
+def test_long_negative_windows_are_reported_per_fixture(report) -> None:
+    rows = [fx for fx in report["fixtures"] if fx["split"] == LONG_NEGATIVE_SPLIT]
+    assert len(rows) == report["splits"][LONG_NEGATIVE_SPLIT]["num_tasks"]
+    span = max(LONG_NEGATIVE_LENGTHS)
+    for row in rows:
+        assert len(row["windows"]) == sum(span // n for n in LONG_NEGATIVE_LENGTHS)
+        for window in row["windows"]:
+            assert set(window["answered"]) == {"hybrid", "hybrid_with_clusters"}
+            assert window["answered"]["hybrid"] == (
+                window["top_score"]["hybrid"] >= CONFIDENCE_THRESHOLD
+            )
+
+
 def test_lsa_mode_is_described_as_what_it_is(report) -> None:
     lsa = report["lsa"]
     assert lsa["fit_on_cards"] == report["corpus"]["canonical_cards"]
@@ -167,8 +228,15 @@ def test_results_md_is_generated_and_states_its_limits(report) -> None:
     assert "The sets are **small**" in flat
     assert "shares vocabulary with the cards" in flat
     assert "LSA-128" not in text and "held-out tasks" not in text
-    for heading in ("`lexical` split", "`paraphrase` split", "`negative` split"):
+    for heading in (
+        "`lexical` split",
+        "`paraphrase` split",
+        "`negative` split",
+        f"`{LONG_NEGATIVE_SPLIT}` split",
+    ):
         assert heading in text
+    assert "without length normalisation" in flat
+    assert "There is no long positive split" in flat
 
     # The committed file must be the renderer's output. Numbers move with the data, so the
     # comparison masks them; `eval_recall.py --check-results` does the exact comparison.

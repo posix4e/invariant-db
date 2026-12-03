@@ -26,8 +26,9 @@ does not parse the code, and does not use a language model. Consequences:
 
 - It works when your snippet names things recognisably (`balance`, `funds`, `nonce`,
   `quorum`, `lease`). It cannot recognise an invariant from structure alone.
-- Pass a focused snippet (a function, a DDL statement, a spec fragment). Scores add up over
-  matching words, so a whole file collects incidental matches.
+- Pass a focused snippet (a function, a DDL statement, a spec fragment). Scores are
+  corrected for query length, so a long unrelated file does not look confident; the cost
+  is that a few relevant lines inside a long file usually do not look confident either.
 - Measured accuracy, including on queries that avoid the cards' vocabulary and on code where
   nothing applies, is in `benchmarks/RESULTS.md`. Read it before relying on a top hit.
 
@@ -78,8 +79,9 @@ in-memory rebuild from `--data-dir`), `--data-dir`, `--lean-dir`.
 
 (Values above are illustrative.)
 
-- `score` is in [0, 1) and means the same on every query: it is a fixed function of the
-  matched evidence, not a rank within this result list.
+- `score` is in [0, 1) and means the same on every query, short or long: it is a fixed
+  function of the matched evidence and the size of the query, not a rank within this
+  result list.
 - `confident` is true when `score >= confidence_threshold`. `matched_terms` shows the
   evidence: literal tokens, then `token~concept` for synonym matches.
 - `no_confident_match: true` means nothing reached the threshold. The listed hits are then
