@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  />
+  <meta name="referrer" content="no-referrer" />
+  <title>Technical Paper — invariant-db: Mining, Formalizing, and Scaling Software Invariants</title>
+  <meta
+    name="description"
+    content="Research-paper-style walkthrough of invariant-db: what we built, what our benchmarks and CVE evaluations showed, Stage 1 scaling to 2,361 clusters, and the roadmap to 10,000+."
+  />
+  <link rel="icon" href="./favicon.ico" sizes="32x32" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>invariant-db</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./index.html#pipeline">Data Funnel</a>
+        <a href="./index.html#explorer">Explorer</a>
+        <a href="./index.html#benchmark">Benchmark</a>
+        <a href="./index.html#quickstart">Quickstart</a>
+        <a href="./paper.html" class="nav-active" aria-current="page">Paper</a>
+      </nav>
+      <div class="nav-actions">
+        <a
+          class="btn btn-ghost"
+          href="https://github.com/posix4e/invariant-db/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Releases</a>
+        <a
+          class="btn btn-primary"
+          href="https://github.com/posix4e/invariant-db"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <div id="load-error" class="load-error hidden" role="alert"></div>
+
+  <main class="container paper-shell">
+    <aside class="paper-toc" aria-label="Table of contents">
+      <p class="paper-toc-title">Contents</p>
+      <ol>
+        <li><a href="#abstract">Abstract</a></li>
+        <li><a href="#motivation">1. Motivation: The Two Gaps</a></li>
+        <li><a href="#architecture">2. Two-Tier Architecture</a></li>
+        <li><a href="#retrieval">3. Retrieval &amp; Honest Limits</a></li>
+        <li><a href="#cve-blind">3.3 Blind CVE Audit</a></li>
+        <li><a href="#scaling">4. Scaling Tier 2 (Stage 1)</a></li>
+        <li><a href="#next">5. What Comes Next</a></li>
+        <li><a href="#reproduce">6. Verification</a></li>
+      </ol>
+    </aside>
+
+    <article class="paper-article">
+      <header class="paper-header">
+        <span class="paper-kicker">Living Technical Report · v0.3.0 &amp; Stage 1 Scaling Results</span>
+        <h1 class="paper-title">
+          invariant-db: Mining, Formalizing, and Scaling Software Invariants for Engineering and Proof Agents
+        </h1>
+        <p class="paper-subtitle">
+          A plain-English technical explanation of why this project exists, what we built, what
+          our benchmarks and security-advisory evaluations revealed, and how we scale from
+          hundreds to 10,000+ empirical invariants.
+        </p>
+
+        <div class="paper-pill-row" aria-label="Live build metrics">
+          <span class="paper-pill">Repos in build: <strong id="paper-repos">—</strong></span>
+          <span class="paper-pill">Mined predicates: <strong id="paper-preds">—</strong></span>
+          <span class="paper-pill">Tier 2 open clusters: <strong id="paper-t2">—</strong></span>
+          <span class="paper-pill">Tier 1 canonical: <strong id="paper-t1">—</strong></span>
+          <span class="paper-pill">Lean bindings: <strong id="paper-bindings">—</strong></span>
+          <span class="paper-pill">Lean sorry count: <strong id="paper-sorries">—</strong></span>
+        </div>
+
+        <section id="abstract" class="paper-abstract">
+          <p class="paper-abstract-label">Abstract</p>
+          <p>
+            Correct software depends on unstated rules: balances stay conserved across transfers,
+            monotone counters never move backward, leases exclude concurrent holders, and authorization
+            checks bind every mutating path. When engineers or coding agents write code or proofs in
+            Lean 4, they repeatedly fail on two problems: discovering <em>which</em> invariants and
+            real-world edge cases apply to the code in front of them, and inventing inductive helper
+            lemmas from scratch. <strong>invariant-db</strong> attacks both gaps with a two-tier offline
+            knowledge base stored in DuckDB: <strong>Tier 1</strong> pairs curated canonical invariants,
+            exceptions, and proof helpers with compiled Lean 4 + Mathlib theorems; <strong>Tier 2</strong>
+            automatically mines assertions, SQL constraints, property tests, formal specs, and bug-fix
+            diffs from permissively licensed open-source repositories and clusters recurring patterns.
+            In this paper we document the end-to-end architecture, the retrieval ranker and why query-length
+            normalization and dual confidence thresholds are mathematically necessary, an honest post-mortem
+            of a blind evaluation against 38,230 GitHub security advisories, our new Stage 1 parallel scaling
+            pipeline that expands Tier 2 by 14&times; (167 to 2,361 multi-repo clusters across 645 repositories),
+            and the concrete five-step plan to cross 10,000+ high-precision clusters.
+          </p>
+        </section>
+      </header>
+
+      <!-- Section 1 -->
+      <section id="motivation" class="paper-section">
+        <h2>1. Motivation: Why Do Engineers and Proof Agents Stall?</h2>
+        <p>
+          Consider a small ledger function: <code>transfer(from, to, amount)</code>. An AI coding agent
+          or reviewer inspecting this snippet needs to catch several subtle invariants immediately:
+          (a) <code>amount &ge; 0</code> and <code>balances[from] &ge; amount</code>;
+          (b) the <strong>sum of all balances is conserved</strong> (and what happens on self-transfer
+          when <code>from == to</code>?); and (c) fees, mints, and burns are explicit exceptions to conservation.
+          When formalizing the same state machine in Lean 4, a human or proof agent additionally discovers
+          that proving the safety goal directly by induction fails unless you strengthen the invariant with
+          non-negativity or sub-sum lemmas.
+        </p>
+
+        <div class="paper-two-col">
+          <div class="paper-mini-card">
+            <h4>Gap 1 · Discovery &amp; Edge Cases</h4>
+            <p>
+              Codebases rarely document all implicit preconditions in one place. Real guards are buried in
+              production <code>require(...)</code> / <code>if ... return Err</code> checks, SQL
+              <code>CHECK</code> constraints, property tests, and one-line security fixes.
+            </p>
+          </div>
+          <div class="paper-mini-card">
+            <h4>Gap 2 · Inductive Proof Templates</h4>
+            <p>
+              Even after naming the invariant, proving preservation in Lean 4 requires boilerplate
+              <code>TransitionSystem</code>, <code>FuncSystem</code>, or <code>ExceptSystem</code> scaffolds
+              and known helper lemmas.
+            </p>
+          </div>
+        </div>
+
+        <p>
+          <strong>invariant-db</strong> bridges both gaps without calling a cloud LLM or running external network
+          queries at lookup time. A developer or agent passes a code snippet to the CLI or stdio MCP server
+          (<code>query-by-code</code>) and receives matching invariants, common exceptions, source-level links to
+          open-source examples, and compiled Lean 4 template symbols — or an explicit
+          <code>no_confident_match: true</code> abstention when nothing in the catalog applies.
+        </p>
+
+        <figure class="paper-figure">
+          <svg
+            viewBox="0 0 820 230"
+            class="paper-svg"
+            role="img"
+            aria-label="Two-tier architecture connecting code extraction, Tier 2 clustering, Tier 1 Lean templates, and offline agents"
+          >
+            <defs>
+              <linearGradient id="p-grad-blue" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#3b82f6" />
+                <stop offset="100%" stop-color="#6366f1" />
+              </linearGradient>
+              <linearGradient id="p-grad-amber" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#f59e0b" />
+                <stop offset="100%" stop-color="#d97706" />
+              </linearGradient>
+              <linearGradient id="p-grad-green" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+
+            <!-- Box 1: Source extraction -->
+            <rect x="10" y="34" width="168" height="160" rx="10" fill="#111827" stroke="#334155" />
+            <rect x="10" y="34" width="168" height="5" rx="2" fill="url(#p-grad-blue)" />
+            <text x="22" y="60" fill="#93c5fd" font-size="11" font-weight="700">1. EXTRACTORS</text>
+            <text x="22" y="84" fill="#f8fafc" font-size="13" font-weight="700">Open-Source Code</text>
+            <text x="22" y="106" fill="#94a3b8" font-size="11">15 languages · 5 kinds</text>
+            <text x="22" y="124" fill="#94a3b8" font-size="11">Tree-sitter AST guards</text>
+            <text x="22" y="142" fill="#94a3b8" font-size="11">SQL · Specs · PBT · Diffs</text>
+            <text x="22" y="164" fill="#64748b" font-size="10">ADR-7 License Filter</text>
+            <text x="22" y="179" fill="#64748b" font-size="10">Path Exclusions</text>
+
+            <path d="M 182 114 L 210 114" stroke="#475569" stroke-width="2" />
+            <polygon points="208,109 218,114 208,119" fill="#64748b" />
+
+            <!-- Box 2: DuckDB Storage -->
+            <rect x="222" y="34" width="168" height="160" rx="10" fill="#111827" stroke="#334155" />
+            <rect x="222" y="34" width="168" height="5" rx="2" fill="url(#p-grad-blue)" />
+            <text x="234" y="60" fill="#93c5fd" font-size="11" font-weight="700">2. DUCKDB STORE</text>
+            <text x="234" y="84" fill="#f8fafc" font-size="13" font-weight="700">Snapshot Tables</text>
+            <text x="234" y="106" fill="#94a3b8" font-size="11">Normalized shapes</text>
+            <text x="234" y="124" fill="#94a3b8" font-size="11">SHA-pinned permalinks</text>
+            <text x="234" y="142" fill="#94a3b8" font-size="11">ZSTD Parquet (no vecs)</text>
+            <text x="234" y="164" fill="#64748b" font-size="10">Release Float Vectors</text>
+            <text x="234" y="179" fill="#64748b" font-size="10">quality.py CI Gate</text>
+
+            <path d="M 394 82 L 424 62" stroke="#f59e0b" stroke-width="2" />
+            <polygon points="421,57 431,58 426,67" fill="#f59e0b" />
+            <path d="M 394 148 L 424 166" stroke="#10b981" stroke-width="2" />
+            <polygon points="426,161 431,170 421,171" fill="#10b981" />
+
+            <!-- Box 3a: Tier 2 -->
+            <rect x="434" y="16" width="176" height="90" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.6" />
+            <rect x="434" y="16" width="176" height="4" rx="2" fill="url(#p-grad-amber)" />
+            <text x="446" y="38" fill="#fbbf24" font-size="11" font-weight="700">TIER 2 · DISCOVERY</text>
+            <text x="446" y="58" fill="#f8fafc" font-size="12.5" font-weight="700">Empirical Clusters</text>
+            <text x="446" y="76" fill="#94a3b8" font-size="10.5">Broad coverage · unverified</text>
+            <text x="446" y="92" fill="#94a3b8" font-size="10.5">Threshold: 0.59 · Noise gated</text>
+
+            <!-- Box 3b: Tier 1 -->
+            <rect x="434" y="124" width="176" height="90" rx="10" fill="#06221c" stroke="#10b981" stroke-opacity="0.7" />
+            <rect x="434" y="124" width="176" height="4" rx="2" fill="url(#p-grad-green)" />
+            <text x="446" y="146" fill="#6ee7b7" font-size="11" font-weight="700">TIER 1 · CANONICAL</text>
+            <text x="446" y="166" fill="#f8fafc" font-size="12.5" font-weight="700">Lean 4 + Mathlib Cards</text>
+            <text x="446" y="184" fill="#d1fae5" font-size="10.5">Exceptions + proof helpers</text>
+            <text x="446" y="200" fill="#6ee7b7" font-size="10.5">BindingsCheck verified in CI</text>
+
+            <path d="M 522 108 L 522 120" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3,2" />
+
+            <path d="M 614 62 L 644 102" stroke="#64748b" stroke-width="2" />
+            <path d="M 614 166 L 644 124" stroke="#10b981" stroke-width="2" />
+            <polygon points="639,105 648,108 646,98" fill="#64748b" />
+            <polygon points="646,128 648,118 639,122" fill="#10b981" />
+
+            <!-- Box 4: Consumers -->
+            <rect x="650" y="42" width="158" height="146" rx="10" fill="#111827" stroke="#6366f1" stroke-opacity="0.65" />
+            <text x="662" y="68" fill="#a5b4fc" font-size="11" font-weight="700">3. OFFLINE AGENTS</text>
+            <text x="662" y="92" fill="#f8fafc" font-size="13" font-weight="700">CLI &amp; MCP Server</text>
+            <text x="662" y="114" fill="#cbd5e1" font-size="11">query-by-code (JSON)</text>
+            <text x="662" y="132" fill="#cbd5e1" font-size="11">lookup-domain</text>
+            <text x="662" y="150" fill="#cbd5e1" font-size="11">get-lean-template</text>
+            <text x="662" y="172" fill="#64748b" font-size="10">BM25 + Concept Lexicon</text>
+          </svg>
+          <figcaption class="paper-figcaption">
+            <strong>Figure 1 · Two-tier architecture.</strong> Extraction and clustering grow Tier 2
+            empirically from open-source repositories; human review and Lean 4 formalization promote
+            high-value patterns into Tier 1. Offline agents rank both tiers via lexical BM25 plus a
+            domain concept lexicon.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Section 2 -->
+      <section id="architecture" class="paper-section">
+        <h2>2. System Architecture &amp; Curation Pipeline</h2>
+
+        <h3>2.1 Multi-Language Extraction &amp; Strict License Provenance (ADR-7)</h3>
+        <p>
+          Predicates are mined from five distinct signal channels: imperative <code>runtime_guard</code>
+          checks (<code>if cond return Err</code>, <code>require</code>, <code>assert!</code>,
+          <code>CHECK(...)</code> across Go, Rust, TypeScript, Java, Python, C++, C, Zig, Solidity,
+          JavaScript), <code>formal_spec</code> invariants (Dafny, TLA+, Certora CVL, Lean),
+          <code>property_test</code> assertions, <code>sql_constraint</code> definitions, and
+          <code>bugfix_diff</code> guards introduced by behavioral bug-fix commits. Path exclusions filter
+          out unit tests, benchmarks, vendored dependencies, and generated protobuf/IDL code so guards are
+          representative of real application logic.
+        </p>
+        <p>
+          To keep the database clean for downstream commercial and open-source use, every repository is
+          classified against a conservative permissive SPDX allow-list (MIT, Apache-2.0, BSD-2/3-Clause,
+          ISC, Unlicense, 0BSD, CC0-1.0, Zlib, MIT-0, BSL-1.0, PostgreSQL). For permissive repositories,
+          exact expression snippets may be stored alongside SHA-pinned permalinks. For copyleft or
+          unrecognized repositories, verbatim <code>raw_expression</code> and <code>context_snippet</code>
+          fields are stripped to <code>NULL</code> and only an identifier-abstracted structural shape
+          (such as <code>v1 &gt;= v2</code>) plus permalink is stored. The repository quality gate
+          (<code>invariant_miner.quality --check</code>) enforces zero leaks on every change.
+        </p>
+
+        <h3>2.2 Portable Offline Snapshots vs. Release Embeddings</h3>
+        <p>
+          Git holds only compact, deterministic text and Parquet tables: curated Tier 1 metadata
+          (<code>data/canonical/*.jsonl</code>), cluster review labels, and ZSTD-compressed mined tables
+          with float vectors stripped. Heavy artifacts — float embedding matrices and prebuilt DuckDB
+          databases — are published separately as release assets with <code>SHA256SUMS</code> checksums.
+        </p>
+
+        <h3>2.3 Machine-Checked Lean 4 Templates</h3>
+        <p>
+          Tier 1 canonical invariants are backed by Lean 4 modules built on Mathlib:
+          <code>InvariantDB.Core</code> provides generic <code>TransitionSystem</code>,
+          <code>FuncSystem</code>, <code>ExceptSystem</code>, preservation, and invariant-strengthening
+          combinators; domain modules specialize them to ledgers, authorization, workflows, queues/leases,
+          consensus, codecs/logs, and rate limiting/slippage. An automated generator
+          (<code>lean_check.py</code>) verifies that every binding in <code>lean_bindings.jsonl</code>
+          resolves to a real checked declaration and non-<code>sorry</code> theorem under
+          <code>lake build --wfail</code>. (Currently targets Lean toolchain
+          <code id="paper-toolchain">—</code>, with cluster thresholds <code id="paper-t1-thresh">—</code>
+          canonical and <code id="paper-t2-thresh">—</code> Tier 2.)
+        </p>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 1 · Live catalog composition in this build.</strong> Numbers below are read
+            directly from <code>data.json</code> (the committed snapshot built into this webpage).
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" id="paper-tbl-corpus" aria-label="Live catalog composition">
+              <thead>
+                <tr>
+                  <th scope="col">Artifact / Funnel Stage</th>
+                  <th scope="col" class="num">Count</th>
+                  <th scope="col">Role in invariant-db</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="3">Loading live counts…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="paper-two-col">
+          <div class="paper-table-block">
+            <p class="paper-table-cap"><strong>By Source Kind</strong></p>
+            <div class="paper-table-wrap">
+              <table class="paper-table" id="paper-tbl-sources" aria-label="Predicates by source kind">
+                <thead>
+                  <tr>
+                    <th scope="col">Source Kind</th>
+                    <th scope="col" class="num">Predicates</th>
+                  </tr>
+                </thead>
+                <tbody><tr><td colspan="2">Loading…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="paper-table-block">
+            <p class="paper-table-cap"><strong>Top Languages</strong></p>
+            <div class="paper-table-wrap">
+              <table class="paper-table" id="paper-tbl-langs" aria-label="Predicates by language">
+                <thead>
+                  <tr>
+                    <th scope="col">Language</th>
+                    <th scope="col" class="num">Predicates</th>
+                  </tr>
+                </thead>
+                <tbody><tr><td colspan="2">Loading…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3 -->
+      <section id="retrieval" class="paper-section">
+        <h2>3. Offline Retrieval, Length Normalization &amp; Honest Failure Modes</h2>
+
+        <h3>3.1 Why Naive BM25 Fails on Real Source Files</h3>
+        <p>
+          The offline ranker scores code snippets using BM25 over camelCase/snake_case-split identifier
+          stems plus a curated multi-word <strong>concept lexicon</strong> (<code>~conservation</code>,
+          <code>~replay</code>, <code>~quorum</code>, etc.), where generic programming words like
+          <code>value</code> or <code>status</code> carry down-weighted weight (0.3) and concept expansions
+          credit each token once without double-counting. Two subtle statistical bugs initially broke
+          real-world abstention:
+        </p>
+
+        <ol>
+          <li>
+            <strong>The query-length bug (fixed in PR #37):</strong> Raw BM25 sums evidence over every
+            distinct query token. On unrelated code where no invariant applies, incidental term collisions
+            grow as &radic;size(q). Before normalization, an unnormalized ranker falsely fired on
+            58%–100% of 100–200 line unrelated source files. Multiplying raw BM25 evidence by a square-root
+            length scale preserves exact within-query ranking while holding false positives near 5% across
+            any file size:
+          </li>
+        </ol>
+
+        <div class="paper-eq" aria-label="Length-normalized retrieval score equation">
+          <span class="paper-eq-body">
+            <span>evidence(q, d) = BM25<sub>norm_tier</sub>(q, d) &middot;</span>
+            <span class="eq-frac">
+              <span class="eq-num">8.0</span>
+              <span class="eq-den">max(size(q), 8.0)</span>
+            </span>
+            <sup>1/2</sup>
+            <span>,&nbsp;&nbsp;score(q, d) =</span>
+            <span class="eq-frac">
+              <span class="eq-num">evidence(q, d)</span>
+              <span class="eq-den">evidence(q, d) + 4.0</span>
+            </span>
+          </span>
+          <span class="paper-eq-num">(1)</span>
+        </div>
+
+        <ol start="2">
+          <li>
+            <strong>The multiple-hypothesis cluster problem (fixed in PR #38):</strong> Even after
+            equalizing BM25 IDF scale across Tier 1 and Tier 2, taking the maximum over 167+ Tier 2 clusters
+            raises extreme-value noise compared to taking the maximum over 20 canonical cards. Holding both
+            tiers to 0.50 doubled false positives on short negative snippets (to 10%+ on 167 clusters, and
+            27.5% at 2,361 clusters). Raising the Tier 2 confidence threshold to <strong>0.59</strong>
+            (while keeping 0.50 for canonical cards and leaving scores/rank ordering untouched) restores the
+            target &le;5% false-positive rate.
+          </li>
+        </ol>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 2 · Live retrieval benchmark across splits.</strong> Hydrated directly from
+            <code>data.json</code>. Only the <code>paraphrase</code> split (which avoids canonical card
+            vocabulary) measures genuine generalization beyond keyword matching.
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" id="paper-tbl-bench" aria-label="Live retrieval benchmark table">
+              <thead>
+                <tr>
+                  <th scope="col">Split / Method</th>
+                  <th scope="col" class="num">Recall@1 (95% CI)</th>
+                  <th scope="col" class="num">Recall@3</th>
+                  <th scope="col" class="num">Recall@5</th>
+                  <th scope="col" class="num">MRR</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="5">Loading benchmark…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 2b · Long-file abstention check (<code>negative_long</code>).</strong> Fixed-topic
+            unrelated files queried in 25–200 line windows verify that length normalization flattens false
+            positives while disabling it (<code>No length norm</code>) breaks abstention.
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" id="paper-tbl-long-neg" aria-label="Negative long window table">
+              <thead>
+                <tr>
+                  <th scope="col" class="num">Lines / query</th>
+                  <th scope="col" class="num">Windows</th>
+                  <th scope="col" class="num">Median tokens</th>
+                  <th scope="col" class="num">Canonical</th>
+                  <th scope="col" class="num">With Tier 2</th>
+                  <th scope="col" class="num">Single thresh</th>
+                  <th scope="col" class="num">No length norm</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="7">Loading long-negative table…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3 id="cve-blind">3.3 External Blind CVE Evaluation &amp; Post-Mortem (<code>benchmarks/cve_corpus/</code>)</h3>
+        <p>
+          Self-authored benchmark fixtures can overstate performance. To measure real-world utility without
+          bias, PR #36 collected every GitHub-reviewed security advisory linking a fix commit:
+          <strong>38,230 advisories</strong> (33,440 distinct CVEs), yielding <strong>21,091 fix-linked
+          commits across 5,979 repositories</strong>, with <strong>26,719 commit diffs</strong> archived
+          locally for pre-fix retrieval testing.
+        </p>
+
+        <div class="paper-callout limit">
+          <p class="paper-callout-title">Key Audit Finding · Why Method 1 Was Replaced &amp; What CVEs Exposed</p>
+          <p>
+            Our first blind evaluation ("Method 1") reported low recall@1 (0.129) alongside a 53.4%
+            false-positive rate on unlabelled commits — and subsequent review caught six methodological bugs
+            in Method 1: duplicate commit-CWE counting (34,166 rows for 26,719 commits), mismatched CWE-to-card
+            mappings (only 4 CWE families genuinely mapped cleanly without stretch), taking changelog/test hunks
+            before filtering, and scoring unnormalized diffs against a 0.50 short-snippet cutoff.
+            Method 2 fixes commit deduplication, hunk filtering, strict 6-CWE card mapping (covering 2,436
+            advisory pairs), and shipped in PR #36 alongside PR #37's length normalization. Most importantly,
+            the advisory breakdown proved why Tier 2 scaling is urgent: the top real-world vulnerability classes
+            — <strong>XSS (2,740), path traversal (1,313), resource exhaustion (983), info exposure (929),
+            and input validation (927)</strong> — still have no canonical Tier 1 card.
+          </p>
+        </div>
+      </section>
+
+      <!-- Section 4 -->
+      <section id="scaling" class="paper-section">
+        <h2>4. Why Tier 2 Started Tiny — and Stage 1 Scaling Results (167 &rarr; 2,361 Clusters)</h2>
+
+        <h3>4.1 Diagnosing the Funnel Collapse</h3>
+        <p>
+          In the committed v0.3.0 corpus, Tier 2 holds only <strong>167 unmapped clusters</strong> because four
+          bottlenecks compounded sequentially: (1) cloning only 53 hand-picked repos at shallow
+          depth 60 capped at 800 predicates each yielded just 15,586 rows (only 76 bug-fix diffs and 59 SQL
+          constraints); (2) global 128-dim TF-IDF + TruncatedSVD embeddings missed cross-language semantic
+          equivalence (<code>require(amt &le; bal)</code> in Solidity vs. <code>if amt &gt; bal return Err</code>
+          in Rust); (3) in-memory HDBSCAN discarded <strong>49.2% (7,675 of 15,586)</strong> of all predicates as
+          single-point noise; and (4) every cluster required manual human labeling.
+        </p>
+
+        <figure class="paper-figure">
+          <svg
+            viewBox="0 0 820 185"
+            class="paper-svg"
+            role="img"
+            aria-label="Comparison between Baseline v0.3.0 pipeline and Stage 1 parallel FastEmbed plus HNSW Leiden pipeline"
+          >
+            <!-- Row 1: Baseline -->
+            <text x="14" y="24" fill="#94a3b8" font-size="11" font-weight="700">BASELINE (v0.3.0 IN GIT)</text>
+            <rect x="14" y="34" width="145" height="48" rx="8" fill="#111827" stroke="#334155" />
+            <text x="24" y="54" fill="#f8fafc" font-size="12" font-weight="600">53 Sequential Clones</text>
+            <text x="24" y="71" fill="#64748b" font-size="10.5">Cap 800 &rarr; 15,586 preds</text>
+
+            <path d="M 163 58 L 185 58" stroke="#475569" stroke-width="2" />
+            <polygon points="183,53 191,58 183,63" fill="#64748b" />
+
+            <rect x="195" y="34" width="150" height="48" rx="8" fill="#111827" stroke="#334155" />
+            <text x="205" y="54" fill="#f8fafc" font-size="12" font-weight="600">TF-IDF + SVD (128d)</text>
+            <text x="205" y="71" fill="#64748b" font-size="10.5">Full refit · lexical only</text>
+
+            <path d="M 349 58 L 371 58" stroke="#475569" stroke-width="2" />
+            <polygon points="369,53 377,58 369,63" fill="#64748b" />
+
+            <rect x="381" y="34" width="160" height="48" rx="8" fill="#111827" stroke="#334155" />
+            <text x="391" y="54" fill="#f8fafc" font-size="12" font-weight="600">HDBSCAN in RAM</text>
+            <text x="391" y="71" fill="#f59e0b" font-size="10.5">Drops 49.2% as noise</text>
+
+            <path d="M 545 58 L 567 58" stroke="#475569" stroke-width="2" />
+            <polygon points="565,53 573,58 565,63" fill="#64748b" />
+
+            <rect x="577" y="34" width="228" height="48" rx="8" fill="#111827" stroke="#334155" />
+            <text x="587" y="54" fill="#f8fafc" font-size="12" font-weight="600">167 Tier 2 Clusters</text>
+            <text x="587" y="71" fill="#64748b" font-size="10.5">Manual review only</text>
+
+            <!-- Row 2: Stage 1 -->
+            <text x="14" y="109" fill="#6ee7b7" font-size="11" font-weight="700">STAGE 1 SCALING PIPELINE (BRANCH stage1-scale-tier2)</text>
+            <rect x="14" y="119" width="145" height="52" rx="8" fill="#06221c" stroke="#10b981" stroke-opacity="0.65" />
+            <text x="24" y="140" fill="#f8fafc" font-size="12" font-weight="600">12-Worker Harvest</text>
+            <text x="24" y="157" fill="#6ee7b7" font-size="10.5">645 repos &rarr; 169,919 preds</text>
+
+            <path d="M 163 145 L 185 145" stroke="#10b981" stroke-width="2" />
+            <polygon points="183,140 191,145 183,150" fill="#10b981" />
+
+            <rect x="195" y="119" width="150" height="52" rx="8" fill="#06221c" stroke="#10b981" stroke-opacity="0.65" />
+            <text x="205" y="140" fill="#f8fafc" font-size="12" font-weight="600">FastEmbed ONNX</text>
+            <text x="205" y="157" fill="#6ee7b7" font-size="10.5">829.5 cards/s · 3.2 min</text>
+
+            <path d="M 349 145 L 371 145" stroke="#10b981" stroke-width="2" />
+            <polygon points="369,140 377,145 369,150" fill="#10b981" />
+
+            <rect x="381" y="119" width="160" height="52" rx="8" fill="#06221c" stroke="#10b981" stroke-opacity="0.65" />
+            <text x="391" y="140" fill="#f8fafc" font-size="12" font-weight="600">Dedupe + HNSW + Leiden</text>
+            <text x="391" y="157" fill="#6ee7b7" font-size="10.5">min_repos &ge; 2 · 87.3% cov.</text>
+
+            <path d="M 545 145 L 567 145" stroke="#10b981" stroke-width="2" />
+            <polygon points="565,140 573,145 565,150" fill="#10b981" />
+
+            <rect x="577" y="119" width="228" height="52" rx="8" fill="#06221c" stroke="#10b981" stroke-opacity="0.65" />
+            <text x="587" y="140" fill="#f8fafc" font-size="12" font-weight="600">2,361 Tier 2 Clusters</text>
+            <text x="587" y="157" fill="#6ee7b7" font-size="10.5">2,221 in &ge;3 repos · 0 violations</text>
+          </svg>
+          <figcaption class="paper-figcaption">
+            <strong>Figure 2 · Stage 1 scaling upgrade.</strong> Replacing sequential cloning, global
+            TF-IDF/SVD, and in-memory HDBSCAN with parallel harvesting, length-sorted multi-process ONNX
+            embeddings, and structural pre-deduplication + HNSW + Leiden lifted cluster yield 14.1&times;
+            and predicate coverage from ~51% to 87.32%.
+          </figcaption>
+        </figure>
+
+        <h3>4.2 Stage 1 Out-of-Git Experiment Results</h3>
+        <p>
+          On branch <code>stage1-scale-tier2</code>, we implemented an optional <code>[scale]</code> pipeline
+          (<code>fastembed</code>, <code>hnswlib</code>, <code>igraph</code>, <code>leidenalg</code>) plus
+          stratified GitHub permissive repo discovery and ran an end-to-end 700-repo pilot stored out of Git
+          so <code>main</code> stays lightweight while the new corpus is evaluated:
+        </p>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 3 · Committed baseline vs. Stage 1 out-of-Git pilot run.</strong>
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" aria-label="Stage 1 scaling experiment comparison">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col" class="num">Baseline (Git <code>main</code>)</th>
+                  <th scope="col" class="num">Stage 1 Pilot (Out-of-Git)</th>
+                  <th scope="col" class="num">Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Repositories mined</th>
+                  <td class="num">53</td>
+                  <td class="num">645 (700 manifest)</td>
+                  <td class="num">12.2&times;</td>
+                </tr>
+                <tr>
+                  <th scope="row">Mined predicates (15 languages)</th>
+                  <td class="num">15,586</td>
+                  <td class="num">169,919 (8.6 min harvest)</td>
+                  <td class="num">10.9&times;</td>
+                </tr>
+                <tr>
+                  <th scope="row">Embedding throughput (<code>all-MiniLM-L6-v2</code>)</th>
+                  <td class="num">TF-IDF + SVD 128d</td>
+                  <td class="num">829.5 cards/s (3.2 min for 159.8k uniq)</td>
+                  <td class="num">56&times; vs unsorted</td>
+                </tr>
+                <tr>
+                  <th scope="row">Tier 2 non-Noise clusters</th>
+                  <td class="num">167</td>
+                  <td class="num">2,361 (2,049 across &ge;5 repos)</td>
+                  <td class="num">14.1&times;</td>
+                </tr>
+                <tr>
+                  <th scope="row">Clustered predicate coverage</th>
+                  <td class="num">50.8% (incl. noise)</td>
+                  <td class="num">87.32% (median 52, max 332)</td>
+                  <td class="num">+36.5 pts</td>
+                </tr>
+                <tr>
+                  <th scope="row">Negative FPR at 0.59 / Single 0.50</th>
+                  <td class="num">0.050 / 0.100</td>
+                  <td class="num">0.050 (2/40) / 0.275 (11/40)</td>
+                  <td class="num">0.59 held!</td>
+                </tr>
+                <tr>
+                  <th scope="row">Paraphrase Recall@1 (<code>hybrid_with_clusters</code>)</th>
+                  <td class="num">0.681</td>
+                  <td class="num">0.458 (canonical-only: 0.681)</td>
+                  <td class="num">Needs labeling</td>
+                </tr>
+                <tr>
+                  <th scope="row">Quality &amp; ADR-7 license violations</th>
+                  <td class="num">0</td>
+                  <td class="num">0 (2,410 stripped cleanly)</td>
+                  <td class="num">Clean</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="paper-callout finding">
+          <p class="paper-callout-title">Crucial Scaling Discovery · Why Paraphrase Recall@1 Dropped at 2,361 Clusters</p>
+          <p>
+            Two things happened simultaneously when jumping from 167 to 2,361 Tier 2 clusters: first, our
+            <strong>0.59 cluster confidence threshold generalized cleanly</strong> — false positives on
+            <code>negative</code> stayed flat at 5.0% (and 2.5%–5.0% across 25–200 line <code>negative_long</code>
+            windows), while a naive 0.50 single threshold spiked to 27.5%. Second, <code>paraphrase</code>
+            Recall@1 dropped from 0.681 to 0.458 whenever Tier 2 was enabled because all 2,361 new clusters
+            currently carry noisy deterministic placeholder names (<code>Unreviewed: Bounded guard on ...</code>)
+            rather than curated semantic labels, pulling rank-1 slots away from the 20 canonical cards.
+          </p>
+        </div>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 4 · Representative Tier 1 &amp; Tier 2 entries in this build</strong> (live sample from <code>data.json</code>).
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" id="paper-tbl-samples" aria-label="Sample catalog entries">
+              <thead>
+                <tr>
+                  <th scope="col">Tier</th>
+                  <th scope="col">Pattern</th>
+                  <th scope="col">Name / Label</th>
+                  <th scope="col" class="num">Predicates</th>
+                  <th scope="col">Top Exception / Domain</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="5">Loading sample rows…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5 -->
+      <section id="next" class="paper-section">
+        <h2>5. What We Need to Do Next (Roadmap to 10,000+ Clean Clusters)</h2>
+        <p>
+          Scaling Tier 2 raw yield 14&times; proved the extraction, embedding, and clustering bottleneck is
+          solved. Turning those thousands of clusters into a 10,000+ cluster corpus that <em>improves</em>
+          both precision and agent recall requires five targeted steps next:
+        </p>
+
+        <div class="paper-roadmap-grid">
+          <div class="paper-roadmap-card">
+            <span class="paper-step-badge">1</span>
+            <div>
+              <h4>LLM-Assisted Batch Cluster Labeling + Audited Sampling</h4>
+              <p>
+                Run the deterministic 15-sample cluster dumps from <code>cluster_review.py</code> through a
+                structured batch judge/labeler to reject single-idiom noise and replace placeholder
+                <code>Unreviewed:</code> titles with crisp semantic summaries and domain tags — fixing the
+                paraphrase Recall@1 dilution observed at 2,361 clusters — while auditing a stratified 200-cluster
+                sample per release.
+              </p>
+            </div>
+          </div>
+
+          <div class="paper-roadmap-card">
+            <span class="paper-step-badge">2</span>
+            <div>
+              <h4>Two-Stage Retrieval (DuckDB FTS + HNSW) &amp; Calibrated Abstention Gate</h4>
+              <p>
+                Scoring 10,000+ cluster cards sequentially in Python will bottleneck query latency and amplify
+                extreme-value noise. Pull top-50 candidates via DuckDB FTS (BM25) + HNSW cosine index, then
+                apply a logistic abstention gate (matching <code>benchmarks/cve_corpus/abstention.py</code>)
+                over score, top-1/top-2 margin, query length, <code>repo_count</code>, and domain alignment,
+                giving Tier 1 canonical cards a clean tiebreak boost over informal clusters.
+              </p>
+            </div>
+          </div>
+
+          <div class="paper-roadmap-card">
+            <span class="paper-step-badge">3</span>
+            <div>
+              <h4>Regenerate Blind CVE Numbers &amp; Promote Top Security Classes to Tier 1</h4>
+              <p>
+                Re-run Method 2 <code>eval_blind.py</code> and <code>abstention.py</code> locally against the
+                length-normalized ranker, and formalize new Lean 4 Tier 1 cards + templates for the highest-impact
+                CVE families currently missing from Tier 1 (XSS output encoding, path-traversal canonicalization,
+                bounded allocation/resource limits, and strict input validation).
+              </p>
+            </div>
+          </div>
+
+          <div class="paper-roadmap-card">
+            <span class="paper-step-badge">4</span>
+            <div>
+              <h4>Stage 2 Scaling to ~5,000–15,000 Permissive Repos (~10,000+ Tier 2 Clusters)</h4>
+              <p>
+                Mine bulk permissive snapshots (The Stack v2 / Software Heritage) alongside GHSA/OSV bug-fix
+                diffs into partitioned Parquet, and use <code>assign_to_existing_clusters</code> to incrementally
+                attach predicates to known centroids instead of re-clustering from scratch.
+              </p>
+            </div>
+          </div>
+
+          <div class="paper-roadmap-card">
+            <span class="paper-step-badge">5</span>
+            <div>
+              <h4>Keep Git Lightweight &amp; Query Tier 2 Shards via Releases / DuckDB-WASM</h4>
+              <p>
+                At ~170k+ predicates, mined Parquet already reaches ~81 MB (and ~232 MB for float vectors) — too
+                heavy for Git history. Keep Tier 1 canonical cards, Lean 4 proofs, and schema in Git; publish
+                scaled Tier 2 shards via GitHub Releases / Hugging Face Hub / R2, and let this web explorer query
+                remote shards directly over HTTP range requests.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 6 -->
+      <section id="reproduce" class="paper-section">
+        <h2>6. Verification &amp; Reproducibility</h2>
+        <p>
+          Every invariant, cluster, benchmark number, and Lean proof in <code>invariant-db</code> is backed by
+          offline deterministic verification commands run in CI on every commit:
+        </p>
+        <pre class="paper-code"><code># Lint, unit &amp; site tests, and Method-2 CVE unit tests
+ruff check miner benchmarks .github/workflows/scripts
+pytest miner benchmarks
+
+# License, path-exclusion, and Lean binding integrity checks
+python -m invariant_miner.quality --data-dir data --check
+python -m invariant_miner.cli --data-dir data export-catalog --check
+python benchmarks/eval_recall.py --check-results
+cd lean &amp;&amp; lake build --wfail
+
+# Stage 1 scaling pipeline (requires optional [scale] extra; outputs out of Git)
+pip install -e "./miner[dev,scale]"
+python -m invariant_miner.harvest --discover-manifest ../scaled/manifest.json --target-repos 700
+python -m invariant_miner.harvest --manifest ../scaled/manifest.json --workers 12 --stage harvest ...
+python -m invariant_miner.harvest --embedding-backend fastembed --stage embed ...
+python -m invariant_miner.harvest --cluster-algorithm leiden --min-repos 2 --stage cluster ...</code></pre>
+      </section>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>invariant-db · Living technical paper hydrated from <code>data.json</code></span>
+      <span>
+        <a href="./index.html">Back to Catalog Explorer</a>
+        ·
+        <a
+          href="https://github.com/posix4e/invariant-db"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub Repository</a>
+      </span>
+    </div>
+  </footer>
+
+  <script src="./paper.js" defer></script>
+</body>
+</html>
