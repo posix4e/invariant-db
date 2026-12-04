@@ -1,0 +1,7 @@
+# Consolidated Ruff configuration for the entire repository (miner/, benchmarks/, .github/workflows/scripts/).
+line-length = 100
+target-version = "py312"
+src = ["miner/src"]
+
+[lint.per-file-ignores]
+"benchmarks/cve_corpus/*.py" = ["E402"]

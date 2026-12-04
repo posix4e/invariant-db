@@ -18,6 +18,7 @@ from invariant_miner.extractors import (
     is_excluded_path,
     is_unit_test_path,
 )
+from invariant_miner.extractors.filters import GENERATED_SUFFIXES, SKIP_DIRS
 from invariant_miner.models import MinedPredicate
 
 _FIX_SUBJECT = re.compile(
@@ -114,7 +115,8 @@ def new_guards_between(
     ]
 
 
-def _git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
+def run_git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
+    """Run a git subcommand inside `repo_dir`, returning stdout on success or None."""
     try:
         proc = subprocess.run(
             ["git", "-C", str(repo_dir), *args],
@@ -131,7 +133,7 @@ def _git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
 
 
 def _shallow_boundary(repo_dir: str | Path) -> set[str]:
-    git_dir = _git(repo_dir, "rev-parse", "--git-dir")
+    git_dir = run_git(repo_dir, "rev-parse", "--git-dir")
     if not git_dir:
         return set()
     path = Path(git_dir.strip())
@@ -152,7 +154,7 @@ def mine_git_repo_bugfix_diffs(
     exclude: tuple[str, ...] = (),
 ) -> list[MinedPredicate]:
     """Scan fix commits reachable in a (possibly shallow) clone for newly introduced guards."""
-    log = _git(repo_dir, "log", "-n", "400", "--no-merges", "--format=%H%x09%s")
+    log = run_git(repo_dir, "log", "-n", "400", "--no-merges", "--format=%H%x09%s")
     if not log:
         return []
     boundary = _shallow_boundary(repo_dir)
@@ -167,19 +169,24 @@ def mine_git_repo_bugfix_diffs(
 
     collected: dict[str, MinedPredicate] = {}
     for sha in shas:
-        diff = _git(repo_dir, "show", "--unified=0", "--no-renames", "--format=", sha)
+        diff = run_git(repo_dir, "show", "--unified=0", "--no-renames", "--format=", sha)
         if diff is None or len(diff) > MAX_DIFF_BYTES:
             continue
         ranges = added_line_ranges(diff)
         if not ranges or len(ranges) > MAX_FILES_PER_COMMIT:
             continue
         for rel_path, added in ranges.items():
-            if Path(rel_path).suffix.lower() not in EXT_LANGUAGE:
+            path_obj = Path(rel_path)
+            if path_obj.suffix.lower() not in EXT_LANGUAGE:
+                continue
+            if path_obj.name.lower().endswith(GENERATED_SUFFIXES):
+                continue
+            if any(part in SKIP_DIRS for part in rel_path.replace("\\", "/").split("/")[:-1]):
                 continue
             if is_unit_test_path(rel_path) or is_excluded_path(rel_path, exclude):
                 continue
-            new_text = _git(repo_dir, "show", f"{sha}:{rel_path}")
-            old_text = _git(repo_dir, "show", f"{sha}^:{rel_path}")
+            new_text = run_git(repo_dir, "show", f"{sha}:{rel_path}")
+            old_text = run_git(repo_dir, "show", f"{sha}^:{rel_path}")
             if new_text is None or old_text is None:
                 continue
             for pred in new_guards_between(

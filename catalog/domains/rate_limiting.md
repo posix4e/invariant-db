@@ -1,6 +1,6 @@
-# Domain: Rate Limiting (`rate_limiting`)
+# Domain: Rate Limiting & Throttling (`rate_limiting`)
 
-- **Primary Lean 4 Module**: `InvariantDB.Domains`
+- **Primary Lean 4 Module**: `InvariantDB.Domains.Discovered`
 - **Canonical Invariants**: 1
 
 ## Bounded Token-Bucket Rate Limiting (`discovered.rate_limit_token_bucket`)

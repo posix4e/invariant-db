@@ -64,17 +64,17 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
 
 | Domain | Lean Module | Canonical Entries | Empirical Support |
 | --- | --- | ---: | ---: |
+| [Accounting & Bookkeeping](domains/accounting.md) (`accounting`) | `InvariantDB.Domains.Ledger` | 1 | 0 |
 | [Resource Allocation, Inventory & Booking](domains/allocation.md) (`allocation`) | `InvariantDB.Domains.Allocation` | 5 | 0 |
 | [Auth, RBAC & Multi-Tenancy](domains/auth.md) (`auth`) | `InvariantDB.Domains.Auth` | 6 | 84 |
 | [Distributed Protocols & Consensus](domains/consensus.md) (`consensus`) | `InvariantDB.Domains.Consensus` | 3 | 0 |
 | [Additional Hand-Written Templates](domains/discovered.md) (`discovered`) | `InvariantDB.Domains.Discovered` | 3 | 0 |
 | [Financial Ledgers & Accounting](domains/ledger.md) (`ledger`) | `InvariantDB.Domains.Ledger` | 7 | 70 |
+| [Pricing, Slippage & Rollouts](domains/pricing_slippage.md) (`pricing_slippage`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
+| [Rate Limiting & Throttling](domains/rate_limiting.md) (`rate_limiting`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
+| [Replay Protection & Nonces](domains/replay_security.md) (`replay_security`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
 | [Caches, Storage & Serialization](domains/storage.md) (`storage`) | `InvariantDB.Domains.Storage` | 3 | 46 |
 | [Workflows & State Machines](domains/workflow.md) (`workflow`) | `InvariantDB.Domains.Workflow` | 2 | 0 |
-| [Accounting](domains/accounting.md) (`accounting`) | `InvariantDB.Domains` | 1 | 0 |
-| [Pricing Slippage](domains/pricing_slippage.md) (`pricing_slippage`) | `InvariantDB.Domains` | 1 | 0 |
-| [Rate Limiting](domains/rate_limiting.md) (`rate_limiting`) | `InvariantDB.Domains` | 1 | 0 |
-| [Replay Security](domains/replay_security.md) (`replay_security`) | `InvariantDB.Domains` | 1 | 0 |
 
 ---
 

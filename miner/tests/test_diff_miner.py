@@ -131,3 +131,28 @@ def test_bugfix_diffs_honor_double_star_excludes(tmp_path: Path) -> None:
     _git(repo, "commit", "-q", "-m", "fix: check bounds")
 
     assert mine_git_repo_bugfix_diffs(repo, repo_id="r", exclude=("**/lib/**",)) == []
+
+
+def test_bugfix_diffs_skip_vendor_dirs_and_generated_suffixes(tmp_path: Path) -> None:
+    """`SKIP_DIRS` and `GENERATED_SUFFIXES` are skipped during bug-fix diff mining."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main", ".")
+    (repo / "vendor").mkdir()
+    (repo / "src").mkdir()
+    (repo / "vendor" / "dep.rs").write_text("fn f(a: u64, b: u64) {}\n")
+    (repo / "src" / "api.pb.go").write_text("package src\nfunc f(a, b int) {}\n")
+    (repo / "src" / "real.rs").write_text("fn f(a: u64, b: u64) {}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "initial import")
+
+    (repo / "vendor" / "dep.rs").write_text("fn f(a: u64, b: u64) {\n    assert!(a <= b);\n}\n")
+    (repo / "src" / "api.pb.go").write_text(
+        "package src\nfunc f(a, b int) {\n\tif a > b { panic(\"x\") }\n}\n"
+    )
+    (repo / "src" / "real.rs").write_text("fn f(a: u64, b: u64) {\n    assert!(a < b);\n}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "fix: validate bounds")
+
+    preds = mine_git_repo_bugfix_diffs(repo, repo_id="r")
+    assert [(p.file_path, p.raw_expression) for p in preds] == [("src/real.rs", "assert!(a < b)")]

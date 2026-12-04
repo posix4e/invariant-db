@@ -134,7 +134,15 @@
       "kpi-bindings-sub",
       `${fmtInt(s.lean_bindings_verified_in_ci)} marked verified in CI · ${fmtInt(lean.sorry_count)} uses of sorry in ${fmtInt(lean.source_files)} Lean files`
     );
-    setText("kpi-fixtures", data.benchmark ? fmtInt(data.benchmark.num_tasks) : "n/a");
+    const bench = data.benchmark;
+    setText("kpi-fixtures", bench ? fmtInt(bench.num_tasks) : "n/a");
+    const longSplit = bench && bench.splits && bench.splits.negative_long;
+    if (longSplit && typeof longSplit.windows === "number") {
+      setText(
+        "kpi-fixtures-sub",
+        `Results by split (+${fmtInt(longSplit.windows)} long-query windows)`
+      );
+    }
 
     setText("svg-preds", fmtInt(s.mined_predicates));
     setText("svg-repos", `${fmtInt(s.repos)} repos · ${fmtInt(s.languages_count)} languages`);
@@ -210,6 +218,54 @@
     ]);
   }
 
+  function fmtFpCell(entry) {
+    if (!entry || typeof entry.false_positives !== "number") return "n/a";
+    return `${fmtInt(entry.false_positives)} / ${fmtInt(entry.num_tasks)} (${fmtRate(entry.false_positive_rate)})`;
+  }
+
+  function longNegativeTable(bench, negLong) {
+    const lengths = Object.keys(negLong.by_length || {}).sort((a, b) => Number(a) - Number(b));
+    const head = el("tr", {}, [
+      el("th", { scope: "col", class: "num", text: "Lines / query" }),
+      el("th", { scope: "col", class: "num", text: "Queries" }),
+      el("th", { scope: "col", class: "num", text: "Median tokens" }),
+      el("th", { scope: "col", class: "num", text: "Canonical" }),
+      el("th", { scope: "col", class: "num", text: "With Tier 2" }),
+      el("th", { scope: "col", class: "num", text: "Single threshold" }),
+      el("th", { scope: "col", class: "num", text: "No length norm" }),
+    ]);
+    const body = el("tbody");
+    for (const len of lengths) {
+      const row = negLong.by_length[len];
+      if (!row) continue;
+      const methods = row.methods || {};
+      const unnorm = row.unnormalised || {};
+      body.appendChild(
+        el("tr", {}, [
+          el("th", { scope: "row", class: "num", text: fmtInt(Number(len)) }),
+          el("td", { class: "num", text: fmtInt(row.windows) }),
+          el("td", { class: "num", text: fmtInt(Math.round(row.median_tokens)) }),
+          el("td", { class: "num", text: fmtFpCell(methods.hybrid) }),
+          el("td", { class: "num", text: fmtFpCell(methods.hybrid_with_clusters) }),
+          el("td", { class: "num", text: fmtFpCell(row.single_threshold) }),
+          el("td", { class: "num", text: fmtFpCell(unnorm.hybrid) }),
+        ])
+      );
+    }
+    const langCount = (negLong.languages || []).length;
+    const caption =
+      `${fmtInt(negLong.num_tasks)} files across ${fmtInt(langCount)} languages ` +
+      `(${fmtInt(negLong.windows)} windowed queries), scored at ` +
+      `${bench.confidence_threshold} (canonical) and ${bench.cluster_confidence_threshold} (Tier 2).`;
+    return el("div", { class: "bench-long-wrap" }, [
+      el("h4", { class: "bench-subhead", text: "Query-length check (negative_long): false positives by window size" }),
+      el("p", { class: "bench-caption", text: caption }),
+      el("div", { class: "table-wrap" }, [
+        el("table", { class: "bench-table", "aria-label": caption }, [el("thead", {}, [head]), body]),
+      ]),
+    ]);
+  }
+
   function renderBenchmark(bench) {
     const root = document.getElementById("bench-splits");
     clear(root);
@@ -249,25 +305,31 @@
     }
 
     const neg = bench.splits.negative;
+    const negLong = bench.splits.negative_long;
     const box = document.getElementById("bench-abstention");
     clear(box);
-    if (!neg) return;
+    if (!neg && !negLong) return;
     box.classList.remove("hidden");
-    const canon = neg.methods.hybrid;
-    const withClusters = neg.methods.hybrid_with_clusters;
-    box.appendChild(el("h3", { text: "Negative split: code where no invariant applies" }));
-    const items = [
-      `A canonical hit counts as confident at score ≥ ${bench.confidence_threshold}, a Tier 2 cluster hit at score ≥ ${bench.cluster_confidence_threshold}. Both thresholds were chosen on this same negative split, so the rates below are optimistic.`,
-      `Confident hit on a negative (false positive): ${fmtInt(canon.false_positives)} of ${fmtInt(canon.num_tasks)} with canonical invariants only, ${fmtInt(withClusters.false_positives)} of ${fmtInt(withClusters.num_tasks)} with Tier 2 clusters included (the CLI default).`,
-    ];
-    const para = bench.splits.paraphrase;
-    if (para && para.methods.hybrid) {
-      const m = para.methods.hybrid;
-      items.push(
-        `The same threshold leaves ${fmtRate(m.answered)} of paraphrase fixtures with a confident answer; ${fmtRate(m["answered_correct@1"])} of them are answered with an expected invariant at rank 1.`
-      );
+    if (neg) {
+      const canon = neg.methods.hybrid;
+      const withClusters = neg.methods.hybrid_with_clusters;
+      box.appendChild(el("h3", { text: "Negative split: code where no invariant applies" }));
+      const items = [
+        `A canonical hit counts as confident at score ≥ ${bench.confidence_threshold}, a Tier 2 cluster hit at score ≥ ${bench.cluster_confidence_threshold}. Both thresholds were chosen on this same negative split, so the rates below are optimistic.`,
+        `Confident hit on a negative (false positive): ${fmtInt(canon.false_positives)} of ${fmtInt(canon.num_tasks)} with canonical invariants only, ${fmtInt(withClusters.false_positives)} of ${fmtInt(withClusters.num_tasks)} with Tier 2 clusters included (the CLI default).`,
+      ];
+      const para = bench.splits.paraphrase;
+      if (para && para.methods.hybrid) {
+        const m = para.methods.hybrid;
+        items.push(
+          `The same threshold leaves ${fmtRate(m.answered)} of paraphrase fixtures with a confident answer; ${fmtRate(m["answered_correct@1"])} of them are answered with an expected invariant at rank 1.`
+        );
+      }
+      box.appendChild(el("ul", { class: "bullet-list" }, items.map((t) => el("li", { text: t }))));
     }
-    box.appendChild(el("ul", { class: "bullet-list" }, items.map((t) => el("li", { text: t }))));
+    if (negLong) {
+      box.appendChild(longNegativeTable(bench, negLong));
+    }
   }
 
   function populateFilters(data) {

@@ -14,6 +14,7 @@ from typing import Any
 import duckdb
 import pytest
 
+import invariant_miner
 import invariant_miner.cli as cli_module
 import invariant_miner.mcp_server as mcp_module
 from invariant_miner.cli import build_parser
@@ -21,11 +22,13 @@ from invariant_miner.cli import main as cli_main
 from invariant_miner.mcp_server import (
     LATEST_PROTOCOL_VERSION,
     MCP_TOOLS,
+    SERVER_INFO,
     SUPPORTED_PROTOCOL_VERSIONS,
     handle_mcp_request,
     serve_stdio,
     validate_arguments,
 )
+from invariant_miner.sampler import GitHubSampler
 from invariant_miner.snapshots import rebuild_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -703,3 +706,14 @@ def test_mcp_subprocess_stays_alive_through_malformed_input() -> None:
     finally:
         exit_code = server.close()
     assert exit_code == 0
+
+
+def test_package_version_is_single_sourced() -> None:
+    """Package version, MCP serverInfo, and sampler User-Agent share one version."""
+    assert invariant_miner.__version__ == "0.3.0"
+    assert SERVER_INFO["version"] == invariant_miner.__version__
+    sampler = GitHubSampler(token="dummy")
+    try:
+        assert sampler.client.headers["user-agent"] == f"invariant-db-miner/{invariant_miner.__version__}"
+    finally:
+        sampler.close()

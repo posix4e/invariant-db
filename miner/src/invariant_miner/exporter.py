@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,8 +10,6 @@ from typing import Any
 from urllib.parse import quote
 
 import duckdb
-
-from invariant_miner.query import DOMAIN_SIGNAL_KEYWORDS
 
 PATTERN_METADATA: dict[str, tuple[str, str, str]] = {
     "Conserved": (
@@ -67,66 +66,123 @@ PATTERN_METADATA: dict[str, tuple[str, str, str]] = {
 
 DOMAIN_TITLES: dict[str, tuple[str, str]] = {
     "ledger": ("Financial Ledgers & Accounting", "InvariantDB.Domains.Ledger"),
+    "accounting": ("Accounting & Bookkeeping", "InvariantDB.Domains.Ledger"),
     "auth": ("Auth, RBAC & Multi-Tenancy", "InvariantDB.Domains.Auth"),
     "workflow": ("Workflows & State Machines", "InvariantDB.Domains.Workflow"),
     "allocation": ("Resource Allocation, Inventory & Booking", "InvariantDB.Domains.Allocation"),
     "consensus": ("Distributed Protocols & Consensus", "InvariantDB.Domains.Consensus"),
     "storage": ("Caches, Storage & Serialization", "InvariantDB.Domains.Storage"),
+    "pricing_slippage": ("Pricing, Slippage & Rollouts", "InvariantDB.Domains.Discovered"),
+    "rate_limiting": ("Rate Limiting & Throttling", "InvariantDB.Domains.Discovered"),
+    "replay_security": ("Replay Protection & Nonces", "InvariantDB.Domains.Discovered"),
     "discovered": ("Additional Hand-Written Templates", "InvariantDB.Domains.Discovered"),
 }
 
+_GITHUB_REPO_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+$", re.ASCII)
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
-def _permalink(url: str, commit_sha: str | None, file_path: str, line_start: int | None) -> str:
-    path = quote(file_path, safe="/")
-    if commit_sha and line_start:
-        return f"{url}/blob/{commit_sha}/{path}#L{line_start}"
-    if commit_sha:
-        return f"{url}/blob/{commit_sha}/{path}"
-    return url
+
+def safe_permalink(
+    url: str | None,
+    sha: str | None,
+    file_path: str | None,
+    line_start: int | None,
+) -> str | None:
+    """Build a GitHub permalink, or return None when any part is not what we expect.
+
+    The repository URL must be exactly `https://github.com/<owner>/<repo>`; the path is
+    percent-encoded; a commit SHA that is not hexadecimal degrades to the repository link.
+    """
+    if not isinstance(url, str) or not _GITHUB_REPO_RE.fullmatch(url):
+        return None
+    if {".", ".."}.intersection(url.split("/")[3:]):
+        return None
+    if not isinstance(sha, str) or not _COMMIT_SHA_RE.fullmatch(sha):
+        return url
+    if not isinstance(file_path, str) or not file_path or file_path.startswith("/"):
+        return url
+    segments = file_path.split("/")
+    if any(seg in {"", ".", ".."} for seg in segments) or "\\" in file_path:
+        return url
+    link = f"{url}/blob/{sha}/{quote(file_path, safe='/')}"
+    if isinstance(line_start, int) and not isinstance(line_start, bool) and line_start > 0:
+        link += f"#L{line_start}"
+    return link
+
+
+def fetch_evidence_rows(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    invariant_id: str | None = None,
+    cluster_id: str | None = None,
+    limit: int | None = None,
+) -> list[tuple[Any, ...]]:
+    """Fetch evidence rows for a canonical invariant or an unmapped cluster, permissive first."""
+    if (invariant_id is None) == (cluster_id is None):
+        raise ValueError("Provide exactly one of invariant_id or cluster_id")
+    limit_sql = f"LIMIT {int(limit)}" if limit is not None else ""
+    if invariant_id is not None:
+        join_sql = """
+            FROM invariant_cluster_links AS icl
+            JOIN cluster_memberships AS cm
+                ON cm.cluster_id = icl.cluster_id
+            JOIN mined_predicates AS mp
+                ON mp.predicate_id = cm.predicate_id
+            JOIN repos AS r
+                ON r.repo_id = mp.repo_id
+            WHERE icl.invariant_id = ?
+        """
+        param = invariant_id
+    else:
+        join_sql = """
+            FROM cluster_memberships AS cm
+            JOIN mined_predicates AS mp
+                ON mp.predicate_id = cm.predicate_id
+            JOIN repos AS r
+                ON r.repo_id = mp.repo_id
+            WHERE cm.cluster_id = ?
+        """
+        assert cluster_id is not None
+        param = cluster_id
+    return conn.execute(
+        f"""
+        SELECT
+            mp.language,
+            mp.source_kind,
+            r.license,
+            mp.raw_expression,
+            mp.normalized_expr,
+            r.url,
+            mp.commit_sha,
+            mp.file_path,
+            mp.line_start
+        {join_sql}
+        ORDER BY (mp.raw_expression IS NULL), cm.confidence DESC NULLS LAST, mp.predicate_id ASC
+        {limit_sql}
+        """,
+        [param],
+    ).fetchall()
 
 
 def _fetch_evidence_for_invariant(
     conn: duckdb.DuckDBPyConnection,
     invariant_id: str,
     limit: int = 5,
-) -> list[tuple[str, str, str, str, str]]:
+) -> list[tuple[str, str, str, str | None, str]]:
     """Distinct example predicates from the clusters linked to an invariant.
 
     Rows from permissively licensed repositories come first (their source text can be shown);
     for other repositories only the identifier-abstracted shape exists and it is marked as such.
     """
-    rows = conn.execute(
-        """
-        SELECT
-            mp.language,
-            mp.source_kind,
-            mp.raw_expression,
-            mp.normalized_expr,
-            r.url,
-            mp.commit_sha,
-            mp.file_path,
-            mp.line_start,
-            COALESCE(r.license, 'UNKNOWN')
-        FROM invariant_cluster_links AS icl
-        JOIN cluster_memberships AS cm
-            ON cm.cluster_id = icl.cluster_id
-        JOIN mined_predicates AS mp
-            ON mp.predicate_id = cm.predicate_id
-        JOIN repos AS r
-            ON r.repo_id = mp.repo_id
-        WHERE icl.invariant_id = ?
-        ORDER BY (mp.raw_expression IS NULL), cm.confidence DESC NULLS LAST, mp.predicate_id ASC
-        """,
-        [invariant_id],
-    ).fetchall()
-    out: list[tuple[str, str, str, str, str]] = []
+    rows = fetch_evidence_rows(conn, invariant_id=invariant_id)
+    out: list[tuple[str, str, str, str | None, str]] = []
     seen: set[str] = set()
-    for lang, kind, raw, norm, url, sha, fp, ls, lic in rows:
+    for lang, kind, lic, raw, norm, url, sha, fp, ls in rows:
         expr = raw if raw is not None else f"{norm}  (identifier-abstracted shape)"
         if expr in seen:
             continue
         seen.add(expr)
-        out.append((lang, kind, expr, _permalink(url, sha, fp, ls), lic))
+        out.append((lang, kind, expr, safe_permalink(url, sha, fp, ls), lic or "UNKNOWN"))
         if len(out) >= limit:
             break
     return out
@@ -306,9 +362,8 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
                 lines.extend(["", "### Empirical GitHub Evidence", ""])
                 for lang, kind, expr, link, lic in evidence:
                     short_expr = expr.replace("`", "'").replace("\n", " ")[:120]
-                    lines.append(
-                        f"- **{lang}** (`{kind}`, `{lic}`): `{short_expr}` — [source]({link})"
-                    )
+                    source = f" — [source]({link})" if link else ""
+                    lines.append(f"- **{lang}** (`{kind}`, `{lic}`): `{short_expr}`{source}")
             lines.append("")
         (domains_dir / f"{dom}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -394,15 +449,9 @@ def render_catalog(conn: duckdb.DuckDBPyConnection, out_dir: Path) -> dict[str, 
         )
 
     extra_domains = sorted(
-        d
-        for d in by_domain
-        if d not in DOMAIN_TITLES
-        and d in DOMAIN_SIGNAL_KEYWORDS
-        or (d not in DOMAIN_TITLES and by_domain.get(d))
+        d for d, entries in by_domain.items() if d not in DOMAIN_TITLES and entries
     )
     for dom in extra_domains:
-        if dom in DOMAIN_TITLES:
-            continue
         entries = by_domain[dom]
         emp_total = sum(int(e[9] or 0) for e in entries)
         readme_lines.append(

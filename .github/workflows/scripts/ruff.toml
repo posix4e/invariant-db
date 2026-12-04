@@ -1,2 +1,0 @@
-# Lint these scripts with the same settings as the miner package.
-extend = "../../../miner/pyproject.toml"

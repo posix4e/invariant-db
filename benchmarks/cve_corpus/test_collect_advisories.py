@@ -1,7 +1,7 @@
 """Regression tests for the CVE corpus collectors.
 
 Each test pins one of the parsing assumptions whose violation previously produced a
-successful-looking run with wrong numbers (see `cve_corpus/REPORT.md`, "Bugs found").
+successful-looking run with wrong numbers (see `benchmarks/cve_corpus/REPORT.md`, "Bugs found").
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from email.message import Message
 from pathlib import Path
 
 import pytest
-
 from collect_advisories import (
     ADVISORY_LIST,
     COMMIT_RE,
@@ -26,7 +25,7 @@ from collect_advisories import (
     write_db,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _adv(description: str = "", references=None, cwes=None, cve_id="CVE-2020-1"):

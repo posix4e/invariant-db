@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import Counter
 from typing import Any, Protocol
 
 import duckdb
-import httpx
 import numpy as np
 from sklearn.cluster import HDBSCAN
 
@@ -21,7 +19,6 @@ class ClusterSynthesizer(Protocol):
     def synthesize(
         self,
         *,
-        cluster_id: str,
         member_vars: list[str],
         sample_exprs: list[str],
         source_kinds: list[str],
@@ -61,7 +58,6 @@ class DeterministicClusterSynthesizer:
     def synthesize(
         self,
         *,
-        cluster_id: str,
         member_vars: list[str],
         sample_exprs: list[str],
         source_kinds: list[str],
@@ -100,75 +96,6 @@ class DeterministicClusterSynthesizer:
             "structural_hint": structural_hint,
             "domain_hints": domains[:4],
         }
-
-
-class OpenAICompatibleSynthesizer:
-    """Optional LLM-backed cluster synthesizer with deterministic fallback."""
-
-    def __init__(
-        self,
-        api_key: str,
-        model: str = "gpt-4o-mini",
-        base_url: str = "https://api.openai.com/v1",
-    ) -> None:
-        self.api_key = api_key
-        self.model = model
-        self.base_url = base_url.rstrip("/")
-        self._fallback = DeterministicClusterSynthesizer()
-
-    def synthesize(
-        self,
-        *,
-        cluster_id: str,
-        member_vars: list[str],
-        sample_exprs: list[str],
-        source_kinds: list[str],
-    ) -> dict[str, Any]:
-        """Call chat completions for cluster labeling, falling back safely on error."""
-        prompt = {
-            "cluster_id": cluster_id,
-            "top_variables": [v for v, _ in Counter(member_vars).most_common(8)],
-            "source_kinds": list(set(source_kinds)),
-            "samples": sample_exprs[:6],
-        }
-        try:
-            with httpx.Client(timeout=20.0) as client:
-                resp = client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={
-                        "model": self.model,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Return JSON with keys: label, summary, structural_hint, "
-                                    "domain_hints (list of short lowercase domain strings)."
-                                ),
-                            },
-                            {"role": "user", "content": json.dumps(prompt)},
-                        ],
-                    },
-                )
-                resp.raise_for_status()
-                content = resp.json()["choices"][0]["message"]["content"]
-                parsed = json.loads(content)
-                if "label" in parsed and "summary" in parsed:
-                    return {
-                        "label": str(parsed["label"])[:120],
-                        "summary": str(parsed["summary"]),
-                        "structural_hint": str(parsed.get("structural_hint", "Bounded")),
-                        "domain_hints": list(parsed.get("domain_hints", ["general"])),
-                    }
-        except (httpx.HTTPError, KeyError, ValueError):
-            pass
-        return self._fallback.synthesize(
-            cluster_id=cluster_id,
-            member_vars=member_vars,
-            sample_exprs=sample_exprs,
-            source_kinds=source_kinds,
-        )
 
 
 def cluster_predicates(
@@ -228,7 +155,7 @@ def cluster_predicates(
     cluster_rows: list[tuple[Any, ...]] = []
     membership_rows: list[tuple[Any, ...]] = []
 
-    for lbl, indices in sorted(grouped.items()):
+    for _lbl, indices in sorted(grouped.items()):
         sub_mat = mat[indices]
         centroid = sub_mat.mean(axis=0)
         norm = float(np.linalg.norm(centroid))
@@ -247,7 +174,6 @@ def cluster_predicates(
         cid_hash = hashlib.sha256(f"members:{member_key}".encode()).hexdigest()[:12]
         cluster_id = f"cluster:{cid_hash}"
         meta = synth.synthesize(
-            cluster_id=cluster_id,
             member_vars=member_vars,
             sample_exprs=sample_exprs,
             source_kinds=member_kinds,
@@ -326,7 +252,7 @@ def link_clusters_to_canonical(
         c_domains = set(dom_hints or [])
         best_inv: str | None = None
         best_score = 0.0
-        for inv_id, pattern, domains, when_to_use, inv_summary in canonicals:
+        for inv_id, pattern, domains, when_to_use, _inv_summary in canonicals:
             score = 0.0
             if hint and pattern and hint == pattern:
                 score += 0.5

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 from typing import Protocol
 
 import duckdb
-import httpx
 import numpy as np
 from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.preprocessing import normalize
+
+from invariant_miner.db import stage_update
 
 
 class EmbeddingProvider(Protocol):
@@ -23,6 +23,14 @@ class EmbeddingProvider(Protocol):
 
     def embed_query(self, text: str) -> list[float]:
         """Embed a single query string into the same vector space."""
+
+
+def _pad_and_normalize(dense: np.ndarray, n_components: int) -> np.ndarray:
+    """Zero-pad `dense` to `n_components` width and L2-normalize rows as float32."""
+    if dense.shape[1] < n_components:
+        pad = np.zeros((dense.shape[0], n_components - dense.shape[1]), dtype=np.float32)
+        dense = np.hstack([dense, pad])
+    return normalize(dense, norm="l2").astype(np.float32)
 
 
 class LocalLSAEmbeddingProvider:
@@ -58,11 +66,7 @@ class LocalLSAEmbeddingProvider:
             dense = tfidf.toarray()[:, : max(1, min(self.n_components, n_features))]
 
         # Pad to consistent n_components width so FLOAT[D] HNSW projection works uniformly.
-        if dense.shape[1] < self.n_components:
-            pad = np.zeros((dense.shape[0], self.n_components - dense.shape[1]), dtype=np.float32)
-            dense = np.hstack([dense, pad])
-
-        normed = normalize(dense, norm="l2").astype(np.float32)
+        normed = _pad_and_normalize(dense, self.n_components)
         return [row.tolist() for row in normed]
 
     def embed_query(self, text: str) -> list[float]:
@@ -73,55 +77,8 @@ class LocalLSAEmbeddingProvider:
         else:
             n_features = tfidf.shape[1]
             dense = tfidf.toarray()[:, : max(1, min(self.n_components, n_features))]
-        if dense.shape[1] < self.n_components:
-            pad = np.zeros((dense.shape[0], self.n_components - dense.shape[1]), dtype=np.float32)
-            dense = np.hstack([dense, pad])
-        normed = normalize(dense, norm="l2").astype(np.float32)
+        normed = _pad_and_normalize(dense, self.n_components)
         return normed[0].tolist()
-
-
-class OpenAIEmbeddingProvider:
-    """OpenAI-compatible `/v1/embeddings` HTTP provider."""
-
-    def __init__(
-        self,
-        api_key: str,
-        model_name: str = "text-embedding-3-small",
-        base_url: str = "https://api.openai.com/v1",
-        batch_size: int = 128,
-    ) -> None:
-        self.api_key = api_key
-        self.model_name = model_name
-        self.base_url = base_url.rstrip("/")
-        self.batch_size = batch_size
-
-    def _request_batch(self, batch: list[str]) -> list[list[float]]:
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(
-                f"{self.base_url}/embeddings",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={"model": self.model_name, "input": batch},
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            items = sorted(payload["data"], key=lambda x: x["index"])
-            return [item["embedding"] for item in items]
-
-    def fit_embed(self, texts: list[str]) -> list[list[float]]:
-        """Batch-embed `texts` via HTTP."""
-        out: list[list[float]] = []
-        for idx in range(0, len(texts), self.batch_size):
-            out.extend(self._request_batch(texts[idx : idx + self.batch_size]))
-        return out
-
-    def embed_query(self, text: str) -> list[float]:
-        """Embed a single query via HTTP."""
-        return self._request_batch([text])[0]
-
-
-def stable_text_hash(text: str) -> str:
-    """Short stable SHA-256 prefix for tracking incremental embedding state."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 def upsert_predicate_embeddings(
@@ -133,27 +90,18 @@ def upsert_predicate_embeddings(
     """Update `mined_predicates` embedding columns cleanly via a temporary staging table."""
     if not predicate_ids:
         return 0
-    conn.execute(
-        """
-        CREATE TEMP TABLE IF NOT EXISTS _tmp_pred_emb (
-            predicate_id VARCHAR PRIMARY KEY,
-            embedding_model VARCHAR,
-            embedding FLOAT[]
-        )
-        """
-    )
-    conn.execute("DELETE FROM _tmp_pred_emb")
-    conn.executemany(
-        "INSERT INTO _tmp_pred_emb VALUES (?, ?, ?)",
-        list(zip(predicate_ids, [model_name] * len(predicate_ids), vectors, strict=True)),
-    )
-    conn.execute(
-        """
-        UPDATE mined_predicates AS mp
-        SET embedding_model = t.embedding_model,
-            embedding = t.embedding
-        FROM _tmp_pred_emb AS t
-        WHERE mp.predicate_id = t.predicate_id
-        """
+    rows = list(zip(predicate_ids, [model_name] * len(predicate_ids), vectors, strict=True))
+    stage_update(
+        conn,
+        temp_table="_tmp_pred_emb",
+        columns_ddl="predicate_id VARCHAR PRIMARY KEY, embedding_model VARCHAR, embedding FLOAT[]",
+        rows=rows,
+        update_sql="""
+            UPDATE mined_predicates AS mp
+            SET embedding_model = t.embedding_model,
+                embedding = t.embedding
+            FROM _tmp_pred_emb AS t
+            WHERE mp.predicate_id = t.predicate_id
+        """,
     )
     return len(predicate_ids)

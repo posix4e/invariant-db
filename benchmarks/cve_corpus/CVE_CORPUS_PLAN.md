@@ -25,7 +25,7 @@ Stage 3 reads the archive; stage 4 reads stage 3's `eval.json`. Stage 5 needs wh
 post-fix files, which the archive does not hold.
 
 The tables are SQLite files. Summaries of the last full run are committed under
-`cve_corpus/results/`; see the note there on which method produced them.
+`benchmarks/cve_corpus/results/`; see the note there on which method produced them.
 
 ## Stage 1 invariants
 

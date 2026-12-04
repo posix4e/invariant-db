@@ -5,9 +5,7 @@ from __future__ import annotations
 import re
 
 from invariant_miner.models import MinedPredicate
-from invariant_miner.query import tokenize_identifier
-
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+from invariant_miner.query.tokens import _IDENT_RE, card_tokens
 
 _OP_ALIASES: tuple[tuple[str, str], ...] = (
     ("===", "=="),
@@ -302,13 +300,12 @@ def extract_variable_names(expr: str) -> list[str]:
     """Extract normalized Autogram identifier tokens from a predicate expression."""
     tokens: list[str] = []
     seen: set[str] = set()
-    for ident in _IDENT_RE.findall(expr):
-        for tok in tokenize_identifier(ident):
-            if tok in _NON_NAME_TOKENS:
-                continue
-            if tok not in seen:
-                seen.add(tok)
-                tokens.append(tok)
+    for tok in card_tokens(expr):
+        if tok in _NON_NAME_TOKENS:
+            continue
+        if tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
     return tokens
 
 

@@ -43,8 +43,11 @@ WHERE list_contains(domains, 'ledger')
 -- any embedding model and dimension. To search with your own vector, replace the `query`
 -- CTE with `SELECT [...]::FLOAT[] AS vec` produced by the same model as the stored rows.
 -- Note: for large fixed-dimension embeddings FLOAT[D] (>50k rows), materialize
--- a per-model table and enable DuckDB's `vss` HNSW index:
---   INSTALL vss; LOAD vss; CREATE INDEX ... USING HNSW (...) WITH (metric = 'cosine');
+-- a per-model table and enable DuckDB's `vss` HNSW index (with persistence enabled for
+-- file-backed databases):
+--   INSTALL vss; LOAD vss;
+--   SET hnsw_enable_experimental_persistence = true;
+--   CREATE INDEX ... USING HNSW (...) WITH (metric = 'cosine');
 WITH query AS (
     SELECT embedding AS vec
     FROM canonical_invariants
@@ -85,10 +88,22 @@ SELECT
     COALESCE(mp.raw_expression, mp.normalized_expr) AS predicate_text,
     mp.variable_names,
     CASE
-        WHEN mp.commit_sha IS NOT NULL AND mp.line_start IS NOT NULL THEN
-            r.url || '/blob/' || mp.commit_sha || '/' || mp.file_path
-            || '#L' || mp.line_start
-            || COALESCE('-L' || mp.line_end, '')
+        WHEN mp.commit_sha ~ '^[0-9a-f]{7,40}$'
+         AND mp.file_path IS NOT NULL
+         AND mp.file_path <> ''
+         AND NOT starts_with(mp.file_path, '/')
+         AND NOT contains(mp.file_path, '\')
+         AND NOT list_contains(string_split(mp.file_path, '/'), '..')
+         AND NOT list_contains(string_split(mp.file_path, '/'), '.')
+         AND NOT list_contains(string_split(mp.file_path, '/'), '')
+        THEN
+            r.url || '/blob/' || mp.commit_sha || '/'
+            || replace(url_encode(mp.file_path), '%2F', '/')
+            || CASE
+                WHEN mp.line_start IS NOT NULL AND mp.line_start > 0 THEN
+                    '#L' || mp.line_start || COALESCE('-L' || mp.line_end, '')
+                ELSE ''
+               END
         ELSE r.url
     END AS permalink,
     list_cosine_similarity(mp.embedding, query.vec) AS similarity
