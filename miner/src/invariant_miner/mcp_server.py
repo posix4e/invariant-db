@@ -66,7 +66,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "Suggest canonical invariants (Tier 1) and unmapped empirical clusters (Tier 2) "
             "for a code, SQL DDL or spec snippet. Lexical ranking only. The result carries "
             "`results` (each with `score`, `confident`, `matched_terms`), "
-            "`no_confident_match` and `confidence_threshold`."
+            "`no_confident_match` and `confidence_threshold`. A Tier 2 hit needs a higher "
+            "score than `confidence_threshold` to be `confident`: read the flag."
         ),
         "inputSchema": {
             "type": "object",

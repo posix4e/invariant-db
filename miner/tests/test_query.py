@@ -8,11 +8,13 @@ import pytest
 
 from invariant_miner import query as query_mod
 from invariant_miner.query import (
+    CLUSTER_CONFIDENCE_THRESHOLD,
     CONCEPT_LEXICON,
     CONFIDENCE_THRESHOLD,
     DOMAIN_SIGNAL_KEYWORDS,
     QUERY_SIZE_REFERENCE,
     SCORE_HALF_SATURATION,
+    confidence_threshold_for,
     extract_code_signals,
     hybrid_query,
     materialize_vss_table,
@@ -115,7 +117,7 @@ def test_every_hit_has_evidence_and_no_tier_gets_a_free_boost(conn) -> None:
         assert hit["matched_terms"], hit["id"]
         assert hit["bm25_score"] > 0
         assert 0 < hit["score"] < 1
-        assert hit["confident"] == (hit["score"] >= CONFIDENCE_THRESHOLD)
+        assert hit["confident"] == (hit["score"] >= confidence_threshold_for(hit["tier"]))
     assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
 
 
@@ -178,7 +180,7 @@ def test_score_is_the_squashed_evidence_scaled_for_query_size(conn) -> None:
             evidence = hit["bm25_score"] * scale
             expected = evidence / (evidence + SCORE_HALF_SATURATION)
             assert hit["score"] == pytest.approx(expected, abs=2e-4)
-            assert hit["confident"] == (hit["score"] >= CONFIDENCE_THRESHOLD)
+            assert hit["confident"] == (hit["score"] >= confidence_threshold_for(hit["tier"]))
 
 
 def test_length_scaling_never_changes_the_order_of_hits(conn) -> None:
@@ -219,6 +221,64 @@ def test_unrelated_code_does_not_gain_confidence_with_length(conn) -> None:
     assert rates[8][0] <= rates[1][0], rates
     # The defect this guards against: without normalisation, length alone buys confidence.
     assert rates[8][1] >= 0.8 > rates[1][1], rates
+
+
+def _benchmark_queries(*splits: str) -> list[str]:
+    fixtures = json.loads((REPO_ROOT / "benchmarks" / "fixtures.json").read_text("utf-8"))
+    return [fx["code"] for fx in fixtures if fx["split"] in splits]
+
+
+def test_a_cluster_hit_needs_more_evidence_than_a_canonical_hit(conn) -> None:
+    """Each tier has its own bar; the score and the order of the hits do not depend on it."""
+    assert CONFIDENCE_THRESHOLD < CLUSTER_CONFIDENCE_THRESHOLD < 1.0
+    assert confidence_threshold_for("canonical") == CONFIDENCE_THRESHOLD
+    assert confidence_threshold_for("empirical_cluster") == CLUSTER_CONFIDENCE_THRESHOLD
+
+    between: dict[str, list[dict]] = {"canonical": [], "empirical_cluster": []}
+    above: dict[str, list[dict]] = {"canonical": [], "empirical_cluster": []}
+    for text in _benchmark_queries("lexical", "paraphrase", "negative"):
+        report = suggest_invariants(conn, text, limit=50)
+        hits = report["results"]
+        # One function of the evidence for both tiers: the threshold is not in the score.
+        assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+        assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
+        assert report["no_confident_match"] == (not any(h["confident"] for h in hits))
+        for hit in hits:
+            assert hit["confident"] == (hit["score"] >= confidence_threshold_for(hit["tier"]))
+            if CONFIDENCE_THRESHOLD <= hit["score"] < CLUSTER_CONFIDENCE_THRESHOLD:
+                between[hit["tier"]].append(hit)
+            elif hit["score"] >= CLUSTER_CONFIDENCE_THRESHOLD:
+                above[hit["tier"]].append(hit)
+
+    # The band between the two thresholds is where the tiers are treated differently.
+    assert between["canonical"] and all(h["confident"] for h in between["canonical"])
+    assert between["empirical_cluster"]
+    assert not any(h["confident"] for h in between["empirical_cluster"])
+    # The stricter bar is a bar, not a ban: a cluster with enough evidence is confident.
+    assert above["empirical_cluster"] and all(h["confident"] for h in above["empirical_cluster"])
+
+
+def test_including_clusters_does_not_make_unrelated_code_look_confident(conn) -> None:
+    """The default path ranks ~8 times as many candidates; that alone must not buy confidence.
+
+    On the benchmark's short negatives the query as a whole may be confident at most twice
+    as often as the calibration target of 5%, with clusters as without. With one threshold
+    for both tiers the default path failed this (5 of 40), and every one of the extra
+    queries was confident through a cluster alone.
+    """
+    negatives = _benchmark_queries("negative")
+    assert len(negatives) >= 40
+    confident = {True: 0, False: 0}
+    one_threshold = 0
+    for text in negatives:
+        for clusters in (True, False):
+            report = suggest_invariants(conn, text, include_unmapped_clusters=clusters)
+            confident[clusters] += not report["no_confident_match"]
+            if clusters:
+                one_threshold += any(h["score"] >= CONFIDENCE_THRESHOLD for h in report["results"])
+    assert confident[False] <= confident[True] <= 0.10 * len(negatives), confident
+    # The defect this guards against is still visible in the scores themselves.
+    assert one_threshold > 0.10 * len(negatives) >= confident[True], (one_threshold, confident)
 
 
 def test_a_long_query_that_is_on_topic_throughout_stays_confident(conn) -> None:

@@ -82,9 +82,14 @@ in-memory rebuild from `--data-dir`), `--data-dir`, `--lean-dir`.
 - `score` is in [0, 1) and means the same on every query, short or long: it is a fixed
   function of the matched evidence and the size of the query, not a rank within this
   result list.
-- `confident` is true when `score >= confidence_threshold`. `matched_terms` shows the
-  evidence: literal tokens, then `token~concept` for synonym matches.
-- `no_confident_match: true` means nothing reached the threshold. The listed hits are then
+- `confident` is true for a `canonical` hit when `score >= confidence_threshold`. An
+  `empirical_cluster` hit needs a higher score (the bar is in `benchmarks/RESULTS.md`):
+  there are many more clusters than canonical invariants, so one of them matches unrelated
+  code by accident more often. Read the flag rather than comparing scores yourself, and do
+  not read it off the position: a cluster that is not confident can be listed above a
+  canonical hit that is. `matched_terms` shows the evidence: literal tokens, then
+  `token~concept` for synonym matches.
+- `no_confident_match: true` means no listed hit is confident. The listed hits are then
   weak leads; treat the answer as "no invariant suggested" unless a lead clearly fits.
 - An unrelated or empty snippet returns an empty `results` list or an error, not filler.
 - `tier` is `canonical` (curated, has Lean bindings) or `empirical_cluster` (LLM-reviewed cluster, informal evidence, not formalized).

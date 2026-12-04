@@ -620,6 +620,60 @@ QUERY_SIZE_REFERENCE = 8.0
 # this threshold holds from 25 to 200 lines; it is not used to choose it.
 CONFIDENCE_THRESHOLD = 0.5
 
+# Minimum `score` for a Tier 2 cluster hit (`tier == "empirical_cluster"`) to be reported
+# as confident. It is stricter than `CONFIDENCE_THRESHOLD` because of how many clusters
+# there are, not because a cluster's score is worth less.
+#
+# `no_confident_match` is a statement about the best of all candidates, and the threshold
+# above is calibrated for the best of 20 canonical cards. The default query path also
+# ranks the unmapped clusters (167 when this was written), and the best of 167 incidental
+# scores is higher than the best of 20. Measured on the benchmark's unrelated code (the 40
+# `negative` fixtures and the 300 `negative_long` windows) with 0.5 for both tiers:
+#
+# * one cluster card reached 0.5 less often than one canonical card (0.05% of card-query
+#   pairs against 0.12%). Per card the scores are not inflated: `tier_scale` in
+#   `suggest_invariants` does its job, and without it 75-95% of the unrelated queries had
+#   a confident cluster;
+# * yet some cluster reached 0.5 on 10% of the short negatives and 4-8% of the windows, on
+#   queries other than the 2-5% the canonical tier already got wrong. Taking the best of a
+#   random 20 of the clusters gave 1.9% on the short negatives, and the rate grew in
+#   proportion to the number drawn (3.1% at 40, 6.1% at 80, 10% at all 167);
+# * the hits came from 17 different clusters, and the shortest third of the cluster cards
+#   was the least often near the threshold, so neither a few noisy clusters nor short
+#   cards explain it.
+#
+# The correction is therefore made to the decision and not to the score: `score`,
+# `bm25_score` and the order of the hits are what they were, and a cluster needs more
+# evidence before it is called confident. Scaling cluster scores down instead would make
+# a cluster look weaker than a canonical card with the same evidence, which per card it is
+# not, and no one factor fits: the cluster tier was confident four times as often as the
+# canonical tier on queries of up to 25 lines and no more often than it at 200.
+#
+# The value comes from the rule used for `CONFIDENCE_THRESHOLD`, applied to the default
+# path as a whole: the lowest two-decimal score at which at most 5% of the negative split
+# gets a confident hit from either tier, the canonical tier keeping its own threshold. The
+# benchmark recomputes it on every run (`calibration.clusters`) and shows, next to the
+# measured rates, what one threshold for both tiers would give. It is not rounded up,
+# because the stricter bar has a cost the benchmark cannot show (no fixture is labelled
+# with a cluster): queried with the mined code a cluster was built from, 990 snippets of
+# 165 clusters, that cluster was confident for 29% at 0.5, 16% at 0.59 and 14% at 0.6.
+#
+# The rule also over-counts cluster errors. The negatives are only known to match no
+# canonical card, and clusters describe checks generic enough to occur in them: fixture
+# `neg-ind-19` rejects a version string that does not split into three parts, and the
+# cluster it scored 0.58 on is "Split string has the expected number of parts". Negatives
+# checked against the clusters as well would probably give a lower threshold than this.
+#
+# The value depends on the number of clusters and on their vocabulary. Check it when
+# `data/mined/` is regenerated; the benchmark tests bound the with-clusters rate.
+CLUSTER_CONFIDENCE_THRESHOLD = 0.59
+
+
+def confidence_threshold_for(tier: str) -> float:
+    """Score a hit of `tier` must reach to be `confident` (see the two constants above)."""
+    return CLUSTER_CONFIDENCE_THRESHOLD if tier == "empirical_cluster" else CONFIDENCE_THRESHOLD
+
+
 # A low k1 saturates term frequency quickly: cards are short, and a word repeated across
 # a card's fields is one signal, not several.
 _BM25_K1 = 0.6
@@ -1069,10 +1123,17 @@ def suggest_invariants(
       (directly or through a concept). It is reported for inspection and breaks ties.
     * `matched_terms` lists the evidence: literal tokens, then `token~concept` synonym hits.
 
-    A hit is `confident` when its lexical score reaches `CONFIDENCE_THRESHOLD`. Items with
-    no evidence at all are not returned, so an empty or unrelated query returns no hits.
-    `no_confident_match` is true when no returned hit is confident; whatever is returned
-    then is a list of low-confidence leads, not suggestions.
+    A hit is `confident` when its lexical score reaches the threshold of its tier:
+    `CONFIDENCE_THRESHOLD` for a canonical card, the stricter `CLUSTER_CONFIDENCE_THRESHOLD`
+    for a Tier 2 cluster. There are many more clusters than cards, so the best of them
+    scores higher on unrelated code; the higher bar keeps the query as a whole as rarely
+    confident by accident with clusters as without. Scores and ranks are not adjusted, so
+    a cluster that is not confident can be listed above a canonical card that is: read the
+    flag, not the position. `confidence_threshold` in the result is the canonical one.
+
+    Items with no evidence at all are not returned, so an empty or unrelated query returns
+    no hits. `no_confident_match` is true when no returned hit is confident; whatever is
+    returned then is a list of low-confidence leads, not suggestions.
 
     Because of the size scaling, unrelated code is no more likely to be called confident
     at 200 lines than at 6. The cost is that a few relevant lines inside a long unrelated
@@ -1167,7 +1228,7 @@ def suggest_invariants(
                     bm25_score=bm25_val,
                     autogram_score=coverage,
                     vector_score=vec_val,
-                    confident=lexical >= CONFIDENCE_THRESHOLD,
+                    confident=lexical >= confidence_threshold_for(item["tier"]),
                     matched_terms=_matched_surface_terms(matched, surface),
                 )
             )
