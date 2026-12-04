@@ -100,7 +100,7 @@ def test_build_site_generates_complete_bundle_and_data_json(built) -> None:
 def test_benchmark_is_reported_per_split_without_a_headline(built) -> None:
     _, _, payload = built
     bench = payload["benchmark"]
-    assert set(bench["splits"]) == {"lexical", "paraphrase", "negative"}
+    assert set(bench["splits"]) == {"lexical", "paraphrase", "negative", "negative_long"}
     assert "full_hybrid" not in json.dumps(bench)
     assert "fixtures" not in bench  # per-fixture rows stay out of the page payload
     for split in ("lexical", "paraphrase"):

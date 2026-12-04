@@ -53,7 +53,9 @@ MAX_QUERY_LIMIT = 50
 SERVER_INSTRUCTIONS = (
     "Offline lookup of software invariants and Lean 4 templates. query_by_code ranks "
     "lexically (identifier tokens, a concept lexicon, BM25): pass a focused snippet, not a "
-    "whole file. Scores are comparable across queries. When no_confident_match is true, "
+    "whole file: scores are corrected for query length, so a few relevant lines inside a "
+    "long file rarely reach the threshold. Scores are comparable across queries. When "
+    "no_confident_match is true, "
     "treat the returned hits as weak leads or as 'nothing applies'."
 )
 

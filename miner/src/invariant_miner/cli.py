@@ -362,8 +362,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Rank catalog items for a snippet given with exactly one of --code, --file or '-' "
             "(stdin). Ranking is lexical: identifier tokens, a concept lexicon and BM25. "
-            "Scores are comparable across queries; `no_confident_match` is true when no hit "
-            "reaches `confidence_threshold`."
+            "Scores are comparable across queries of any length; `no_confident_match` is "
+            "true when no hit reaches `confidence_threshold`."
         ),
     )
     q.add_argument("stdin", nargs="?", choices=["-"], default=None, metavar="-",

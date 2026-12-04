@@ -567,9 +567,44 @@ GENERIC_WEIGHT = 0.3
 # credited once per card: literally when the card contains it, otherwise through a concept.
 CONCEPT_WEIGHT = 0.8
 
-# `score = evidence / (evidence + SCORE_HALF_SATURATION)` maps the unbounded BM25 evidence
-# to [0, 1) with a fixed constant, so equal evidence gives an equal score on every query.
+# `score = evidence / (evidence + SCORE_HALF_SATURATION)` maps the unbounded evidence to
+# [0, 1) with a fixed constant. `evidence` is the BM25 sum scaled for query size (below).
 SCORE_HALF_SATURATION = 4.0
+
+# Length normalisation of the evidence.
+#
+# BM25 evidence is a sum over the query's distinct terms, so a longer query collects more
+# of it whether or not a card applies. On code no card covers, each term has a small and
+# roughly independent chance of hitting some card, which makes the best card's incidental
+# evidence behave like the spread of a random sum: it grows as the square root of the
+# query's size. Measured on windows of unrelated code from 6 to 400 lines, the median and
+# the 95th percentile of `evidence / sqrt(size)` stay level while the raw evidence grows
+# more than fourfold. The raw score therefore called 3-10% of 6-line windows confident
+# and all 200-line ones.
+#
+# `size` is the summed weight of the query's distinct literal terms (a generic code word
+# counts `GENERIC_WEIGHT`, as it does in the evidence). The evidence is multiplied by
+# `sqrt(QUERY_SIZE_REFERENCE / size)` when `size` exceeds the reference, and left alone
+# otherwise. This was preferred to the alternatives because:
+#
+# * dividing by `size` itself over-corrects: a long query that is on topic throughout gains
+#   evidence in proportion to its size, and would never score above a short one;
+# * a floor on `autogram_score` (coverage) is that same linear division, unweighted;
+# * scoring the best window of a long query moves the problem: the maximum over k windows
+#   of unrelated code still rises with k, so it needs its own correction for k.
+#
+# The scale depends only on the query, so the lexical order of the hits never changes:
+# recall at any rank is exactly what it was. (With a `query_embedding`, which only the
+# Python API accepts, the smaller lexical part of a long query leaves the cosine part
+# relatively more say.) What changes is the size at which evidence counts as strong. A long query that is on topic throughout becomes more confident with length; a
+# few relevant lines inside a long unrelated file do not reach the threshold, because at
+# that size they cannot be told from incidental matches.
+#
+# The reference is the typical size of the benchmark's short fixtures, on which the
+# threshold below is calibrated (their median is between 8 and 9). Queries up to that size
+# score exactly as they did before normalisation, including one-word queries, whose
+# evidence would otherwise be inflated by dividing by a small size.
+QUERY_SIZE_REFERENCE = 8.0
 
 # Minimum `score` for a hit to be reported as a confident match. Chosen on the benchmark's
 # negative split: the lowest two-decimal value at which at most 5% of the negative fixtures
@@ -577,6 +612,12 @@ SCORE_HALF_SATURATION = 4.0
 # run and reports it next to this constant (`calibration` in the output of
 # `python benchmarks/eval_recall.py`, and benchmarks/RESULTS.md), together with what the
 # threshold costs on positives. It is an in-sample choice on a small set.
+#
+# With length normalisation the rule gives a slightly lower value (0.47), because the
+# larger negative fixtures now score lower. The constant is kept at 0.5 on purpose: the
+# difference is one fixture out of 40, and on 6-line windows of unrelated code 0.47 let
+# 6-8% through where 0.5 lets about 5%. The benchmark's `negative_long` split checks that
+# this threshold holds from 25 to 200 lines; it is not used to choose it.
 CONFIDENCE_THRESHOLD = 0.5
 
 # A low k1 saturates term frequency quickly: cards are short, and a word repeated across
@@ -693,6 +734,15 @@ def _query_weights(analysis: _Analysis) -> dict[str, float]:
             )
             weights[term] = CONCEPT_WEIGHT * factor
     return weights
+
+
+def _length_scale(weights: dict[str, float]) -> float:
+    """Factor in (0, 1] that puts the evidence of a query of any size on one scale.
+
+    See `QUERY_SIZE_REFERENCE`: 1.0 up to the reference size, then `sqrt(reference / size)`.
+    """
+    size = sum(w for term, w in weights.items() if not term.startswith(_CONCEPT_PREFIX))
+    return math.sqrt(QUERY_SIZE_REFERENCE / max(size, QUERY_SIZE_REFERENCE))
 
 
 class _Bm25Corpus:
@@ -1006,9 +1056,13 @@ def suggest_invariants(
       `GENERIC_CODE_WORDS` count at `GENERIC_WEIGHT`; a token the card lacks can still match
       through a `CONCEPT_LEXICON` synonym at `CONCEPT_WEIGHT`. Document statistics come from
       all cards of the item's tier, never from the query or its filters, and Tier 2 scores
-      are rescaled so that a term unique to one card weighs the same in both tiers.
-    * `score = bm25_score / (bm25_score + SCORE_HALF_SATURATION)`, a fixed squash to [0, 1).
-      Nothing is normalised per query and no tier gets a bonus.
+      are rescaled so that a term unique to one card weighs the same in both tiers. It is
+      a sum over the query's terms and so grows with the amount of text.
+    * `score = e / (e + SCORE_HALF_SATURATION)`, a fixed squash to [0, 1), where `e` is
+      `bm25_score` scaled for the size of the query: unchanged up to `QUERY_SIZE_REFERENCE`
+      and multiplied by `sqrt(QUERY_SIZE_REFERENCE / size)` above it (see the comment on
+      that constant). The scale is the same for every hit of a query, so it never changes
+      their lexical order. No tier gets a bonus.
     * With `query_embedding`, `score = 0.7 * lexical + 0.3 * cosine`. The CLI and the MCP
       server never pass an embedding; this path is for API users who bring their own model.
     * `autogram_score` is the share of the query's identifier tokens found in the card
@@ -1020,8 +1074,9 @@ def suggest_invariants(
     `no_confident_match` is true when no returned hit is confident; whatever is returned
     then is a list of low-confidence leads, not suggestions.
 
-    Scores add up over matching terms. The threshold was calibrated on function-sized
-    snippets; a whole file accumulates incidental matches and will look more confident.
+    Because of the size scaling, unrelated code is no more likely to be called confident
+    at 200 lines than at 6. The cost is that a few relevant lines inside a long unrelated
+    file usually stay below the threshold: pass the relevant function, not the file.
     """
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise TypeError(f"limit must be an integer, got {type(limit).__name__}")
@@ -1042,6 +1097,7 @@ def suggest_invariants(
         return report
 
     weights = _query_weights(query)
+    length_scale = _length_scale(weights)
     surface = query.surface
     literal_terms = [t for t in weights if not t.startswith(_CONCEPT_PREFIX)]
 
@@ -1078,7 +1134,8 @@ def suggest_invariants(
                 continue
             bm25_raw, matched = corpus.score(weights, query.triggers, pos)
             bm25_val = bm25_raw * tier_scale
-            lexical = bm25_val / (bm25_val + SCORE_HALF_SATURATION)
+            evidence = bm25_val * length_scale
+            lexical = evidence / (evidence + SCORE_HALF_SATURATION)
             vec_val = item["vec_sim"]
             combined = lexical if query_embedding is None else 0.7 * lexical + 0.3 * vec_val
             if combined <= 0.0:
@@ -1143,8 +1200,9 @@ def hybrid_query(
     """Run hybrid Autogram + BM25 + optional cosine-similarity retrieval across both tiers.
 
     Returns the ranked hits of `suggest_invariants` (which also reports
-    `no_confident_match`). Each hit carries a query-independent `score`, a `confident`
-    flag and the `matched_terms` that produced it. An empty query returns no hits.
+    `no_confident_match`). Each hit carries a `score` on one scale for every query, whatever
+    its length, a `confident` flag and the `matched_terms` that produced it. An empty query
+    returns no hits.
     """
     return suggest_invariants(
         conn,

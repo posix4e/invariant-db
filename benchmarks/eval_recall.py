@@ -23,6 +23,7 @@ from invariant_miner.embeddings import LocalLSAEmbeddingProvider
 from invariant_miner.normalizer import build_invariant_card
 from invariant_miner.query import (
     CONFIDENCE_THRESHOLD,
+    SCORE_HALF_SATURATION,
     card_texts,
     card_tokens,
     extract_code_signals,
@@ -32,6 +33,12 @@ from invariant_miner.snapshots import rebuild_db
 
 POSITIVE_SPLITS = ("lexical", "paraphrase")
 NEGATIVE_SPLIT = "negative"
+# Whole files of unrelated code. Each is queried at every length in
+# `LONG_NEGATIVE_LENGTHS`: its first `max(LONG_NEGATIVE_LENGTHS)` lines are cut into
+# consecutive windows of that many lines, so every length covers the same text and only
+# the amount of text per query differs.
+LONG_NEGATIVE_SPLIT = "negative_long"
+LONG_NEGATIVE_LENGTHS = (25, 50, 100, 200)
 RANK_DEPTH = 10
 LSA_REQUESTED_DIM = 128
 
@@ -66,6 +73,13 @@ SPLIT_NOTES: dict[str, str] = {
         "cards' trigger words."
     ),
     "negative": "Code to which none of the canonical invariants applies.",
+    "negative_long": (
+        "Whole source files to which none of the canonical invariants applies, queried "
+        "in windows of "
+        + ", ".join(str(n) for n in LONG_NEGATIVE_LENGTHS[:-1])
+        + f" and {LONG_NEGATIVE_LENGTHS[-1]} lines to check that confidence does not "
+        "depend on how much text is in the query."
+    ),
 }
 SOURCE_NOTES: dict[str, str] = {
     "maintainer": (
@@ -79,6 +93,12 @@ SOURCE_NOTES: dict[str, str] = {
     "independent": (
         "written from the card list alone by an author with no access to the ranker or "
         "the concept lexicon, and read only after both were frozen"
+    ),
+    "generated": (
+        "original code written for the `negative_long` split by a language model that "
+        "was given a topic and the subject areas to stay away from; it saw neither the "
+        "cards, the concept lexicon nor the ranker, and the files were scored only after "
+        "the length normalisation and the threshold were fixed"
     ),
 }
 
@@ -232,6 +252,112 @@ def _negative_summary(rows: list[dict[str, Any]], method: str) -> dict[str, Any]
     }
 
 
+def _windows(code: str, length: int, span: int) -> list[str]:
+    """Consecutive `length`-line windows over the first `span` lines of `code`."""
+    lines = code.splitlines()[:span]
+    return [
+        "\n".join(lines[start : start + length])
+        for start in range(0, len(lines) - length + 1, length)
+    ]
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def _rate_summary(flags: list[bool]) -> dict[str, Any]:
+    n = len(flags)
+    hits = sum(1 for flag in flags if flag)
+    return {
+        "num_tasks": n,
+        "false_positives": hits,
+        "false_positive_rate": round(hits / n, 4) if n else 0.0,
+        "false_positive_rate_ci95": _wilson_interval(hits, n),
+    }
+
+
+def _long_negative_rows(conn: Any, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per (file, length, window) of the long-negative split.
+
+    `unnormalised` is what the same top hit would have been called without the ranker's
+    length normalisation: the squash applied to its raw `bm25_score`.
+    """
+    span = max(LONG_NEGATIVE_LENGTHS)
+    rows: list[dict[str, Any]] = []
+    for task in tasks:
+        for length in LONG_NEGATIVE_LENGTHS:
+            for number, text in enumerate(
+                _windows(task["code"], length, span), start=1
+            ):
+                row: dict[str, Any] = {
+                    "id": task["id"],
+                    "source": task.get("source", "maintainer"),
+                    "length": length,
+                    "window": number,
+                    "tokens": len(extract_code_signals(text)["tokens"]),
+                    "top": {},
+                    "top_score": {},
+                    "answered": {},
+                    "unnormalised": {},
+                }
+                for method in CONFIDENCE_METHODS:
+                    rep = suggest_invariants(
+                        conn,
+                        text,
+                        include_unmapped_clusters=method == "hybrid_with_clusters",
+                        limit=RANK_DEPTH,
+                    )
+                    hits = rep["results"]
+                    raw = max((h["bm25_score"] for h in hits), default=0.0)
+                    row["top"][method] = hits[0]["id"] if hits else None
+                    row["top_score"][method] = hits[0]["score"] if hits else 0.0
+                    row["answered"][method] = not rep["no_confident_match"]
+                    row["unnormalised"][method] = (
+                        raw / (raw + SCORE_HALF_SATURATION) >= CONFIDENCE_THRESHOLD
+                    )
+                rows.append(row)
+    return rows
+
+
+def _long_negative_summary(
+    tasks: list[dict[str, Any]], rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    by_length: dict[str, Any] = {}
+    for length in LONG_NEGATIVE_LENGTHS:
+        at = [r for r in rows if r["length"] == length]
+        by_length[str(length)] = {
+            "windows": len(at),
+            "median_tokens": _median([r["tokens"] for r in at]),
+            "methods": {m: _negative_summary(at, m) for m in CONFIDENCE_METHODS},
+            "unnormalised": {
+                m: _rate_summary([r["unnormalised"][m] for r in at])
+                for m in CONFIDENCE_METHODS
+            },
+        }
+    sources = sorted({t.get("source", "maintainer") for t in tasks})
+    return {
+        "num_tasks": len(tasks),
+        "languages": sorted({t["language"] for t in tasks if t.get("language")}),
+        "lines_used": max(LONG_NEGATIVE_LENGTHS),
+        "windows": len(rows),
+        "by_length": by_length,
+        "by_source": {
+            src: {
+                "num_tasks": sum(
+                    1 for t in tasks if t.get("source", "maintainer") == src
+                )
+            }
+            for src in sources
+        },
+    }
+
+
 def _abstention(
     positives: list[dict[str, Any]], negatives: list[dict[str, Any]], method: str
 ) -> dict[str, Any]:
@@ -343,9 +469,12 @@ def evaluate(
 
     The report has `splits.<name>.methods.<method>` recall metrics for the positive splits,
     false-positive and abstention metrics for the negative split, each fixture's share of
-    query tokens found in its expected card, and the confidence calibration.
+    query tokens found in its expected card, the confidence calibration, and the confident
+    rate per query length on the long-negative split.
     """
-    fixtures = json.loads(Path(fixtures_path).read_text(encoding="utf-8"))
+    all_fixtures = json.loads(Path(fixtures_path).read_text(encoding="utf-8"))
+    long_tasks = [t for t in all_fixtures if t.get("split") == LONG_NEGATIVE_SPLIT]
+    fixtures = [t for t in all_fixtures if t.get("split") != LONG_NEGATIVE_SPLIT]
     conn, provider, lsa_info = _open_with_lsa(Path(data_dir))
     try:
         canon_tokens = {
@@ -423,11 +552,12 @@ def evaluate(
                 for kw in task.get("expected_helper_keywords", [])
             )
             rows.append(row)
+        long_rows = _long_negative_rows(conn, long_tasks)
     finally:
         conn.close()
 
     report: dict[str, Any] = {
-        "num_tasks": len(rows),
+        "num_tasks": len(rows) + len(long_tasks),
         "confidence_threshold": CONFIDENCE_THRESHOLD,
         "corpus": {
             "canonical_cards": len(canon_tokens),
@@ -504,6 +634,11 @@ def evaluate(
         report["calibration"] = _calibration(negatives)
         report["threshold_sweep"] = _threshold_sweep(rows)
 
+    if long_tasks:
+        report["splits"][LONG_NEGATIVE_SPLIT] = _long_negative_summary(
+            long_tasks, long_rows
+        )
+
     if per_fixture:
         report["fixtures"] = [
             {
@@ -526,6 +661,29 @@ def evaluate(
             }
             for r in rows
         ]
+        for task in long_tasks:
+            report["fixtures"].append(
+                {
+                    "id": task["id"],
+                    "split": LONG_NEGATIVE_SPLIT,
+                    "source": task.get("source", "maintainer"),
+                    "expected": [],
+                    "token_share": 0.0,
+                    "windows": [
+                        {
+                            "length": r["length"],
+                            "window": r["window"],
+                            "tokens": r["tokens"],
+                            "top": r["top"],
+                            "top_score": r["top_score"],
+                            "answered": r["answered"],
+                            "unnormalised": r["unnormalised"],
+                        }
+                        for r in long_rows
+                        if r["id"] == task["id"]
+                    ],
+                }
+            )
     return report
 
 
@@ -568,6 +726,7 @@ def render_results_markdown(report: dict[str, Any]) -> str:
     lsa = report["lsa"]
     corpus = report["corpus"]
     neg = splits.get(NEGATIVE_SPLIT)
+    long_neg = splits.get(LONG_NEGATIVE_SPLIT)
     out: list[str] = []
 
     def para(*parts: str) -> None:
@@ -582,10 +741,11 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         "",
         "## Read this first",
         "",
-        "- Every fixture was written with the catalog cards in view: by the maintainers, by",
-        "  the auditor of issue #26, and by one further author working from the card list.",
-        "  **None of them is blind-labelled**, none is code sampled independently of the",
-        "  cards, and no expected answer was checked by a second labeller.",
+        "- Every positive fixture and every short negative was written with the catalog cards",
+        "  in view: by the maintainers, by the auditor of issue #26, and by one further author",
+        "  working from the card list. The long negatives are model-written files on assigned",
+        "  topics. **None of them is blind-labelled**, none is code sampled from real",
+        "  repositories, and no expected answer was checked by a second labeller.",
         "- The sets are **small**. Intervals below are 95% Wilson intervals, and they are wide.",
         "- The `lexical` split shares vocabulary with the cards it is scored against. A high",
         "  number there shows that keyword lookup works and nothing more.",
@@ -615,6 +775,11 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             f"| `{NEGATIVE_SPLIT}` | {neg['num_tasks']} | n/a | n/a | "
             f"{SPLIT_NOTES[NEGATIVE_SPLIT]} |"
         )
+    if long_neg:
+        out.append(
+            f"| `{LONG_NEGATIVE_SPLIT}` | {long_neg['num_tasks']} files, "
+            f"{long_neg['windows']} queries | n/a | n/a | {SPLIT_NOTES[LONG_NEGATIVE_SPLIT]} |"
+        )
     out.append("")
     para(
         '"Query tokens found in the expected card" is, per fixture, the share of the query\'s',
@@ -626,7 +791,7 @@ def render_results_markdown(report: dict[str, Any]) -> str:
     for src in sources:
         counts = ", ".join(
             f"{_source_count(splits[name], src)} {name}"
-            for name in (*POSITIVE_SPLITS, NEGATIVE_SPLIT)
+            for name in (*POSITIVE_SPLITS, NEGATIVE_SPLIT, LONG_NEGATIVE_SPLIT)
             if name in splits and _source_count(splits[name], src)
         )
         out.append(
@@ -691,7 +856,10 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         out += ["## Abstention: the `negative` split and the confidence threshold", ""]
         para(
             "Every hit carries a `score` in [0, 1) that is a fixed function of its BM25",
-            "evidence, with no per-query normalisation. A hit is `confident` when its score",
+            "evidence and of the size of the query: above a reference size the evidence is",
+            "divided by the square root of the query's relative size, which leaves the",
+            'lexical ranking as it was (see "Query length" below). A hit is `confident` when',
+            "its score",
             f"reaches **{report['confidence_threshold']}**. When no returned hit is confident the",
             "tool reports `no_confident_match: true`; the hits it still lists are leads.",
         )
@@ -702,14 +870,17 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             "This is an in-sample choice. Choosing the threshold without one negative and",
             "testing it on that one, for each negative in turn, gives",
             f"{cal['leave_one_out_false_positives']} false positives out of {cal['negatives']}.",
+            "The compiled value is never looser than the rule and may be stricter; the",
+            f"`{LONG_NEGATIVE_SPLIT}` split is not used to choose it.",
         )
         para(
             f"An earlier threshold of {first['value']} was fixed from the",
-            f"{first['development_negatives']} `maintainer` and `auditor` negatives alone, where",
-            f"it produced {first['development_false_positives']} false positives. On the",
-            f"{first['independent_negatives']} `independent` negatives, read afterwards, it",
-            f"produced {first['independent_false_positives']}. A threshold calibrated on a",
-            "handful of negatives does not transfer; expect the current one to be optimistic too.",
+            f"{first['development_negatives']} `maintainer` and `auditor` negatives alone. With",
+            f"the current scoring it gives {first['development_false_positives']} false",
+            f"positives on those and {first['independent_false_positives']} on the",
+            f"{first['independent_negatives']} `independent` negatives, which were read only",
+            "afterwards. A threshold calibrated on a handful of negatives does not transfer;",
+            "expect the current one to be optimistic too.",
         )
         out += [
             (
@@ -793,12 +964,19 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             )
         out.append("")
 
+    if long_neg:
+        out += _long_negative_section(report, long_neg, neg)
+
     out += [
         "## Limits of this benchmark",
         "",
-        "- Fixtures are function-sized snippets. Scores add up over matching terms, so a",
-        "  whole file accumulates incidental matches; the threshold was not calibrated for",
-        "  that.",
+        "- Positive fixtures are one statement or one small function each. There is no long",
+        "  positive split, so this file does not measure how often a relevant passage is",
+        "  still answered when it arrives inside a long query. Length normalisation makes",
+        "  that less likely, on purpose: a few matching lines in a long unrelated file score",
+        "  like incidental matches.",
+        f"- The `{LONG_NEGATIVE_SPLIT}` files are model-written, not sampled from real",
+        "  repositories, and each length has few queries. Read the intervals, not the rates.",
         "- The concept lexicon, the list of generic code words and the `auditor` and",
         "  `maintainer` fixtures were all in view while the ranker was built. The `independent`",
         "  fixtures were not, but their author had read the cards, and the confidence",
@@ -817,6 +995,72 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         "```",
     ]
     return "\n".join(out) + "\n"
+
+
+def _long_negative_section(
+    report: dict[str, Any], long_neg: dict[str, Any], neg: dict[str, Any] | None
+) -> list[str]:
+    """The per-length table: does unrelated code become confident as the query grows?"""
+    threshold = report["confidence_threshold"]
+    languages = long_neg.get("languages") or []
+    out = [f"## Query length: the `{LONG_NEGATIVE_SPLIT}` split", ""]
+    out.append(
+        " ".join(
+            [
+                "BM25 evidence is a sum over the query's terms, so a longer query collects",
+                "more of it whether or not a card applies. The ranker corrects for this",
+                "(`QUERY_SIZE_REFERENCE` in `invariant_miner/query.py`); this split checks the",
+                f"result. It holds {long_neg['num_tasks']} source files"
+                + (f" ({', '.join(languages)})" if languages else "")
+                + " on subjects no card covers.",
+                f"The first {long_neg['lines_used']} lines of each file are cut into",
+                "consecutive windows of each length below, so every row covers the same text",
+                "and only the amount of text per query differs.",
+            ]
+        )
+    )
+    out += [
+        "",
+        (
+            f"Confident hits at {threshold} on unrelated code, by query length "
+            "(count, rate, 95% CI):"
+        ),
+        "",
+        (
+            "| Lines per query | Queries | Distinct identifier tokens (median) "
+            "| Canonical tier | With Tier 2 clusters "
+            "| Canonical tier, without length normalisation |"
+        ),
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    if neg:
+        out.append(
+            f"| `{NEGATIVE_SPLIT}` split (one statement) | {neg['num_tasks']} | n/a | "
+            f"{_fp_cell(neg['methods']['hybrid'])} | "
+            f"{_fp_cell(neg['methods']['hybrid_with_clusters'])} | n/a |"
+        )
+    for length in LONG_NEGATIVE_LENGTHS:
+        entry = long_neg["by_length"][str(length)]
+        out.append(
+            f"| {length} | {entry['windows']} | {entry['median_tokens']:.0f} | "
+            f"{_fp_cell(entry['methods']['hybrid'])} | "
+            f"{_fp_cell(entry['methods']['hybrid_with_clusters'])} | "
+            f"{_fp_cell(entry['unnormalised']['hybrid'])} |"
+        )
+    out.append("")
+    out.append(
+        " ".join(
+            [
+                "The last column applies the same threshold to the raw `bm25_score` of the",
+                "same top hit, which is what the ranker did before it normalised for length:",
+                "it shows the defect, and that this split detects it. The threshold was",
+                f"calibrated on the `{NEGATIVE_SPLIT}` split only, so the normalised columns",
+                "are a check of that threshold on longer queries, not a fit to them.",
+            ]
+        )
+    )
+    out.append("")
+    return out
 
 
 def _source_count(split_entry: dict[str, Any], source: str) -> int:
