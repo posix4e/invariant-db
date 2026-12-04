@@ -1,0 +1,2116 @@
+{
+  "fix_commit_repos": 5979,
+  "by_cwe": {
+    "CWE-79": {
+      "advisories": 2740,
+      "with_fix_commit": 2740
+    },
+    "CWE-22": {
+      "advisories": 1313,
+      "with_fix_commit": 1313
+    },
+    "CWE-400": {
+      "advisories": 983,
+      "with_fix_commit": 983
+    },
+    "CWE-200": {
+      "advisories": 929,
+      "with_fix_commit": 929
+    },
+    "CWE-20": {
+      "advisories": 927,
+      "with_fix_commit": 927
+    },
+    "CWE-863": {
+      "advisories": 779,
+      "with_fix_commit": 779
+    },
+    "CWE-94": {
+      "advisories": 660,
+      "with_fix_commit": 660
+    },
+    "CWE-918": {
+      "advisories": 626,
+      "with_fix_commit": 626
+    },
+    "CWE-770": {
+      "advisories": 617,
+      "with_fix_commit": 617
+    },
+    "CWE-862": {
+      "advisories": 611,
+      "with_fix_commit": 611
+    },
+    "CWE-352": {
+      "advisories": 460,
+      "with_fix_commit": 460
+    },
+    "CWE-89": {
+      "advisories": 452,
+      "with_fix_commit": 452
+    },
+    "CWE-502": {
+      "advisories": 438,
+      "with_fix_commit": 438
+    },
+    "CWE-78": {
+      "advisories": 431,
+      "with_fix_commit": 431
+    },
+    "CWE-287": {
+      "advisories": 429,
+      "with_fix_commit": 429
+    },
+    "CWE-284": {
+      "advisories": 398,
+      "with_fix_commit": 398
+    },
+    "CWE-1321": {
+      "advisories": 346,
+      "with_fix_commit": 346
+    },
+    "CWE-1333": {
+      "advisories": 315,
+      "with_fix_commit": 315
+    },
+    "CWE-787": {
+      "advisories": 310,
+      "with_fix_commit": 310
+    },
+    "CWE-639": {
+      "advisories": 308,
+      "with_fix_commit": 308
+    },
+    "CWE-74": {
+      "advisories": 306,
+      "with_fix_commit": 306
+    },
+    "CWE-601": {
+      "advisories": 297,
+      "with_fix_commit": 297
+    },
+    "CWE-285": {
+      "advisories": 247,
+      "with_fix_commit": 247
+    },
+    "CWE-77": {
+      "advisories": 233,
+      "with_fix_commit": 233
+    },
+    "CWE-611": {
+      "advisories": 211,
+      "with_fix_commit": 211
+    },
+    "CWE-59": {
+      "advisories": 205,
+      "with_fix_commit": 205
+    },
+    "CWE-347": {
+      "advisories": 204,
+      "with_fix_commit": 204
+    },
+    "CWE-269": {
+      "advisories": 197,
+      "with_fix_commit": 197
+    },
+    "CWE-306": {
+      "advisories": 192,
+      "with_fix_commit": 192
+    },
+    "CWE-125": {
+      "advisories": 183,
+      "with_fix_commit": 183
+    },
+    "CWE-532": {
+      "advisories": 181,
+      "with_fix_commit": 181
+    },
+    "CWE-522": {
+      "advisories": 178,
+      "with_fix_commit": 178
+    },
+    "CWE-116": {
+      "advisories": 173,
+      "with_fix_commit": 173
+    },
+    "CWE-345": {
+      "advisories": 171,
+      "with_fix_commit": 171
+    },
+    "CWE-434": {
+      "advisories": 169,
+      "with_fix_commit": 169
+    },
+    "CWE-295": {
+      "advisories": 159,
+      "with_fix_commit": 159
+    },
+    "CWE-119": {
+      "advisories": 158,
+      "with_fix_commit": 158
+    },
+    "CWE-835": {
+      "advisories": 154,
+      "with_fix_commit": 154
+    },
+    "CWE-476": {
+      "advisories": 148,
+      "with_fix_commit": 148
+    },
+    "CWE-407": {
+      "advisories": 140,
+      "with_fix_commit": 140
+    },
+    "CWE-248": {
+      "advisories": 139,
+      "with_fix_commit": 139
+    },
+    "CWE-362": {
+      "advisories": 138,
+      "with_fix_commit": 138
+    },
+    "CWE-674": {
+      "advisories": 134,
+      "with_fix_commit": 134
+    },
+    "CWE-693": {
+      "advisories": 134,
+      "with_fix_commit": 134
+    },
+    "CWE-190": {
+      "advisories": 131,
+      "with_fix_commit": 131
+    },
+    "CWE-73": {
+      "advisories": 129,
+      "with_fix_commit": 129
+    },
+    "CWE-346": {
+      "advisories": 126,
+      "with_fix_commit": 126
+    },
+    "CWE-613": {
+      "advisories": 121,
+      "with_fix_commit": 121
+    },
+    "CWE-444": {
+      "advisories": 119,
+      "with_fix_commit": 119
+    },
+    "CWE-184": {
+      "advisories": 114,
+      "with_fix_commit": 114
+    },
+    "CWE-367": {
+      "advisories": 113,
+      "with_fix_commit": 113
+    },
+    "CWE-668": {
+      "advisories": 110,
+      "with_fix_commit": 110
+    },
+    "CWE-732": {
+      "advisories": 106,
+      "with_fix_commit": 106
+    },
+    "CWE-290": {
+      "advisories": 101,
+      "with_fix_commit": 101
+    },
+    "CWE-436": {
+      "advisories": 101,
+      "with_fix_commit": 101
+    },
+    "CWE-209": {
+      "advisories": 93,
+      "with_fix_commit": 93
+    },
+    "CWE-80": {
+      "advisories": 92,
+      "with_fix_commit": 92
+    },
+    "CWE-95": {
+      "advisories": 92,
+      "with_fix_commit": 92
+    },
+    "CWE-789": {
+      "advisories": 92,
+      "with_fix_commit": 92
+    },
+    "CWE-915": {
+      "advisories": 91,
+      "with_fix_commit": 91
+    },
+    "CWE-617": {
+      "advisories": 89,
+      "with_fix_commit": 89
+    },
+    "CWE-23": {
+      "advisories": 87,
+      "with_fix_commit": 87
+    },
+    "CWE-88": {
+      "advisories": 87,
+      "with_fix_commit": 87
+    },
+    "CWE-203": {
+      "advisories": 86,
+      "with_fix_commit": 86
+    },
+    "CWE-754": {
+      "advisories": 85,
+      "with_fix_commit": 85
+    },
+    "CWE-276": {
+      "advisories": 79,
+      "with_fix_commit": 79
+    },
+    "CWE-1336": {
+      "advisories": 79,
+      "with_fix_commit": 79
+    },
+    "CWE-327": {
+      "advisories": 78,
+      "with_fix_commit": 78
+    },
+    "CWE-384": {
+      "advisories": 77,
+      "with_fix_commit": 77
+    },
+    "CWE-755": {
+      "advisories": 73,
+      "with_fix_commit": 73
+    },
+    "CWE-93": {
+      "advisories": 72,
+      "with_fix_commit": 72
+    },
+    "CWE-208": {
+      "advisories": 72,
+      "with_fix_commit": 72
+    },
+    "CWE-416": {
+      "advisories": 72,
+      "with_fix_commit": 72
+    },
+    "CWE-307": {
+      "advisories": 71,
+      "with_fix_commit": 71
+    },
+    "CWE-369": {
+      "advisories": 69,
+      "with_fix_commit": 69
+    },
+    "CWE-409": {
+      "advisories": 66,
+      "with_fix_commit": 66
+    },
+    "CWE-201": {
+      "advisories": 63,
+      "with_fix_commit": 63
+    },
+    "CWE-312": {
+      "advisories": 63,
+      "with_fix_commit": 63
+    },
+    "CWE-843": {
+      "advisories": 63,
+      "with_fix_commit": 63
+    },
+    "CWE-829": {
+      "advisories": 58,
+      "with_fix_commit": 58
+    },
+    "CWE-552": {
+      "advisories": 57,
+      "with_fix_commit": 57
+    },
+    "CWE-1284": {
+      "advisories": 57,
+      "with_fix_commit": 57
+    },
+    "CWE-319": {
+      "advisories": 56,
+      "with_fix_commit": 56
+    },
+    "CWE-178": {
+      "advisories": 55,
+      "with_fix_commit": 55
+    },
+    "CWE-330": {
+      "advisories": 55,
+      "with_fix_commit": 55
+    },
+    "CWE-120": {
+      "advisories": 54,
+      "with_fix_commit": 54
+    },
+    "CWE-288": {
+      "advisories": 54,
+      "with_fix_commit": 54
+    },
+    "CWE-401": {
+      "advisories": 52,
+      "with_fix_commit": 52
+    },
+    "CWE-294": {
+      "advisories": 50,
+      "with_fix_commit": 50
+    },
+    "CWE-697": {
+      "advisories": 50,
+      "with_fix_commit": 50
+    },
+    "CWE-61": {
+      "advisories": 49,
+      "with_fix_commit": 49
+    },
+    "CWE-1188": {
+      "advisories": 49,
+      "with_fix_commit": 49
+    },
+    "CWE-470": {
+      "advisories": 47,
+      "with_fix_commit": 47
+    },
+    "CWE-129": {
+      "advisories": 46,
+      "with_fix_commit": 46
+    },
+    "CWE-266": {
+      "advisories": 46,
+      "with_fix_commit": 46
+    },
+    "CWE-122": {
+      "advisories": 45,
+      "with_fix_commit": 45
+    },
+    "CWE-441": {
+      "advisories": 43,
+      "with_fix_commit": 43
+    },
+    "CWE-311": {
+      "advisories": 42,
+      "with_fix_commit": 42
+    },
+    "CWE-326": {
+      "advisories": 42,
+      "with_fix_commit": 42
+    },
+    "CWE-212": {
+      "advisories": 39,
+      "with_fix_commit": 39
+    },
+    "CWE-798": {
+      "advisories": 39,
+      "with_fix_commit": 39
+    },
+    "CWE-913": {
+      "advisories": 39,
+      "with_fix_commit": 39
+    },
+    "CWE-670": {
+      "advisories": 38,
+      "with_fix_commit": 38
+    },
+    "CWE-113": {
+      "advisories": 37,
+      "with_fix_commit": 37
+    },
+    "CWE-377": {
+      "advisories": 36,
+      "with_fix_commit": 36
+    },
+    "CWE-908": {
+      "advisories": 36,
+      "with_fix_commit": 36
+    },
+    "CWE-426": {
+      "advisories": 35,
+      "with_fix_commit": 35
+    },
+    "CWE-943": {
+      "advisories": 35,
+      "with_fix_commit": 35
+    },
+    "CWE-117": {
+      "advisories": 33,
+      "with_fix_commit": 33
+    },
+    "CWE-281": {
+      "advisories": 33,
+      "with_fix_commit": 33
+    },
+    "CWE-749": {
+      "advisories": 33,
+      "with_fix_commit": 33
+    },
+    "CWE-772": {
+      "advisories": 33,
+      "with_fix_commit": 33
+    },
+    "CWE-91": {
+      "advisories": 32,
+      "with_fix_commit": 32
+    },
+    "CWE-776": {
+      "advisories": 32,
+      "with_fix_commit": 32
+    },
+    "CWE-807": {
+      "advisories": 32,
+      "with_fix_commit": 32
+    },
+    "CWE-354": {
+      "advisories": 31,
+      "with_fix_commit": 31
+    },
+    "CWE-204": {
+      "advisories": 30,
+      "with_fix_commit": 30
+    },
+    "CWE-427": {
+      "advisories": 30,
+      "with_fix_commit": 30
+    },
+    "CWE-524": {
+      "advisories": 30,
+      "with_fix_commit": 30
+    },
+    "CWE-1287": {
+      "advisories": 30,
+      "with_fix_commit": 30
+    },
+    "CWE-150": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-338": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-359": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-404": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-706": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-1395": {
+      "advisories": 29,
+      "with_fix_commit": 29
+    },
+    "CWE-703": {
+      "advisories": 28,
+      "with_fix_commit": 28
+    },
+    "CWE-942": {
+      "advisories": 27,
+      "with_fix_commit": 27
+    },
+    "CWE-185": {
+      "advisories": 26,
+      "with_fix_commit": 26
+    },
+    "CWE-1236": {
+      "advisories": 26,
+      "with_fix_commit": 26
+    },
+    "CWE-193": {
+      "advisories": 25,
+      "with_fix_commit": 25
+    },
+    "CWE-305": {
+      "advisories": 25,
+      "with_fix_commit": 25
+    },
+    "CWE-331": {
+      "advisories": 25,
+      "with_fix_commit": 25
+    },
+    "CWE-521": {
+      "advisories": 25,
+      "with_fix_commit": 25
+    },
+    "CWE-640": {
+      "advisories": 25,
+      "with_fix_commit": 25
+    },
+    "CWE-256": {
+      "advisories": 24,
+      "with_fix_commit": 24
+    },
+    "CWE-405": {
+      "advisories": 24,
+      "with_fix_commit": 24
+    },
+    "CWE-29": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-250": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-303": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-348": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-459": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-471": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-681": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-682": {
+      "advisories": 23,
+      "with_fix_commit": 23
+    },
+    "CWE-610": {
+      "advisories": 22,
+      "with_fix_commit": 22
+    },
+    "CWE-1021": {
+      "advisories": 22,
+      "with_fix_commit": 22
+    },
+    "CWE-15": {
+      "advisories": 21,
+      "with_fix_commit": 21
+    },
+    "CWE-704": {
+      "advisories": 21,
+      "with_fix_commit": 21
+    },
+    "CWE-834": {
+      "advisories": 21,
+      "with_fix_commit": 21
+    },
+    "CWE-350": {
+      "advisories": 20,
+      "with_fix_commit": 20
+    },
+    "CWE-665": {
+      "advisories": 20,
+      "with_fix_commit": 20
+    },
+    "CWE-824": {
+      "advisories": 20,
+      "with_fix_commit": 20
+    },
+    "CWE-36": {
+      "advisories": 19,
+      "with_fix_commit": 19
+    },
+    "CWE-349": {
+      "advisories": 19,
+      "with_fix_commit": 19
+    },
+    "CWE-87": {
+      "advisories": 18,
+      "with_fix_commit": 18
+    },
+    "CWE-130": {
+      "advisories": 18,
+      "with_fix_commit": 18
+    },
+    "CWE-328": {
+      "advisories": 18,
+      "with_fix_commit": 18
+    },
+    "CWE-131": {
+      "advisories": 17,
+      "with_fix_commit": 17
+    },
+    "CWE-90": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-180": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-191": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-252": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-321": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-494": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-916": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-922": {
+      "advisories": 16,
+      "with_fix_commit": 16
+    },
+    "CWE-121": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-134": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-183": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-280": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-297": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-379": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-415": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-425": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-669": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-672": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-1286": {
+      "advisories": 15,
+      "with_fix_commit": 15
+    },
+    "CWE-440": {
+      "advisories": 14,
+      "with_fix_commit": 14
+    },
+    "CWE-620": {
+      "advisories": 14,
+      "with_fix_commit": 14
+    },
+    "CWE-636": {
+      "advisories": 14,
+      "with_fix_commit": 14
+    },
+    "CWE-696": {
+      "advisories": 14,
+      "with_fix_commit": 14
+    },
+    "CWE-1220": {
+      "advisories": 14,
+      "with_fix_commit": 14
+    },
+    "CWE-75": {
+      "advisories": 13,
+      "with_fix_commit": 13
+    },
+    "CWE-289": {
+      "advisories": 13,
+      "with_fix_commit": 13
+    },
+    "CWE-488": {
+      "advisories": 13,
+      "with_fix_commit": 13
+    },
+    "CWE-653": {
+      "advisories": 13,
+      "with_fix_commit": 13
+    },
+    "CWE-917": {
+      "advisories": 13,
+      "with_fix_commit": 13
+    },
+    "CWE-83": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-176": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-325": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-625": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-667": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-841": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-940": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-1289": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-1385": {
+      "advisories": 12,
+      "with_fix_commit": 12
+    },
+    "CWE-41": {
+      "advisories": 11,
+      "with_fix_commit": 11
+    },
+    "CWE-98": {
+      "advisories": 11,
+      "with_fix_commit": 11
+    },
+    "CWE-358": {
+      "advisories": 11,
+      "with_fix_commit": 11
+    },
+    "CWE-378": {
+      "advisories": 11,
+      "with_fix_commit": 11
+    },
+    "CWE-565": {
+      "advisories": 11,
+      "with_fix_commit": 11
+    },
+    "CWE-115": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-126": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-172": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-351": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-363": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-385": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-497": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-538": {
+      "advisories": 10,
+      "with_fix_commit": 10
+    },
+    "CWE-24": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-96": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-177": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-202": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-304": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-451": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-472": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-525": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-598": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-614": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-648": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-799": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-1050": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-1240": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-1325": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-1391": {
+      "advisories": 9,
+      "with_fix_commit": 9
+    },
+    "CWE-322": {
+      "advisories": 8,
+      "with_fix_commit": 8
+    },
+    "CWE-323": {
+      "advisories": 8,
+      "with_fix_commit": 8
+    },
+    "CWE-324": {
+      "advisories": 8,
+      "with_fix_commit": 8
+    },
+    "CWE-155": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-226": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-241": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-277": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-402": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-506": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-548": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-602": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-694": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-837": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-838": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-1285": {
+      "advisories": 7,
+      "with_fix_commit": 7
+    },
+    "CWE-228": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-233": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-270": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-300": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-460": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-501": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-526": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-647": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-662": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1007": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1022": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1023": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1259": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1275": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1288": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1327": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-1392": {
+      "advisories": 6,
+      "with_fix_commit": 6
+    },
+    "CWE-35": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-173": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-174": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-195": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-215": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-253": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-268": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-273": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-283": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-302": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-406": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-457": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-606": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-833": {
+      "advisories": 5,
+      "with_fix_commit": 5
+    },
+    "CWE-67": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-76": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-86": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-187": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-214": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-286": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-340": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-357": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-366": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-391": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-392": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-408": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-489": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-551": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-599": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-641": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-644": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-664": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-680": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-684": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-690": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-692": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-707": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-757": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-1004": {
+      "advisories": 4,
+      "with_fix_commit": 4
+    },
+    "CWE-25": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-27": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-62": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-112": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-123": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-140": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-144": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-158": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-197": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-219": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-267": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-274": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-279": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-298": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-299": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-308": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-316": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-332": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-335": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-337": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-390": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-424": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-428": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-435": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-453": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-475": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-547": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-549": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-573": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-612": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-627": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-646": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-657": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-683": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-705": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-758": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-759": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-763": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-779": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-825": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-830": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-842": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-941": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-1124": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-1173": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-1241": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-1322": {
+      "advisories": 3,
+      "with_fix_commit": 3
+    },
+    "CWE-12": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-26": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-81": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-84": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-99": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-124": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-138": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-147": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-156": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-164": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-179": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-192": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-213": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-232": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-235": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-237": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-257": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-272": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-291": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-296": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-313": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-315": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-329": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-343": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-353": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-372": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-393": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-420": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-456": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-480": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-523": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-527": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-540": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-564": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-666": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-691": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-775": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-777": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-791": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-804": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-820": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-921": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-923": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-924": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-926": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1025": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1100": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1104": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1116": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1125": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1176": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1254": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1258": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1270": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-1393": {
+      "advisories": 2,
+      "with_fix_commit": 2
+    },
+    "CWE-30": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-31": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-34": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-40": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-42": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-43": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-44": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-50": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-64": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-114": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-118": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-135": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-154": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-157": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-159": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-168": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-170": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-186": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-188": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-210": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-221": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-223": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-229": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-230": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-231": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-240": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-242": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-244": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-259": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-261": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-263": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-278": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-309": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-334": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-364": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-365": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-394": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-395": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-396": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-403": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-413": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-419": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-437": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-454": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-455": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-478": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-479": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-482": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-484": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-531": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-539": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-544": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-550": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-567": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-590": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-595": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-603": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-616": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-621": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-624": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-626": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-638": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-642": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-643": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-645": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-652": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-663": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-673": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-675": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-676": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-686": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-756": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-768": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-778": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-783": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-784": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-788": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-792": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-805": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-821": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-823": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-836": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-839": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-909": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-911": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-920": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-925": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-927": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1038": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1047": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1049": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1056": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1066": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1088": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1103": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1108": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1112": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1113": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1119": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1230": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1255": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1256": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1276": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1283": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1295": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1310": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1314": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1320": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1335": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1341": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1389": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1390": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    },
+    "CWE-1471": {
+      "advisories": 1,
+      "with_fix_commit": 1
+    }
+  },
+  "by_card": {
+    "auth.no_privilege_escalation": 1390,
+    "allocation.capacity_and_disjoint_bookings": 983,
+    "auth.capability_revocation": 742,
+    "discovered.rate_limit_token_bucket": 617,
+    "auth.tenant_isolation": 605,
+    "storage.codec_roundtrip_and_wal": 445,
+    "ledger.non_negative_balances": 147
+  },
+  "by_ecosystem": {
+    "npm": 4577,
+    "pip": 4442,
+    "composer": 3642,
+    "maven": 3447,
+    "go": 3064,
+    "rust": 740,
+    "rubygems": 715,
+    "nuget": 559,
+    "erlang": 106,
+    "swift": 46,
+    "actions": 46,
+    "pub": 12
+  },
+  "cwe_to_card": {
+    "CWE-863": "auth.no_privilege_escalation",
+    "CWE-862": "auth.no_privilege_escalation",
+    "CWE-287": "auth.capability_revocation",
+    "CWE-306": "auth.capability_revocation",
+    "CWE-613": "auth.capability_revocation",
+    "CWE-639": "auth.tenant_isolation",
+    "CWE-566": "auth.tenant_isolation",
+    "CWE-770": "discovered.rate_limit_token_bucket",
+    "CWE-400": "allocation.capacity_and_disjoint_bookings",
+    "CWE-190": "ledger.non_negative_balances",
+    "CWE-191": "ledger.non_negative_balances",
+    "CWE-1339": "ledger.non_negative_balances",
+    "CWE-601": "auth.tenant_isolation",
+    "CWE-838": "storage.codec_roundtrip_and_wal",
+    "CWE-502": "storage.codec_roundtrip_and_wal"
+  },
+  "cwe_to_pattern": {
+    "CWE-22": "EscapedPath (candidate)",
+    "CWE-23": "EscapedPath (candidate)",
+    "CWE-59": "EscapedPath (candidate)",
+    "CWE-78": "EscapedInput (candidate)",
+    "CWE-89": "EscapedInput (candidate)",
+    "CWE-94": "EscapedInput (candidate)",
+    "CWE-79": "EscapedOutput (candidate)",
+    "CWE-200": "Frame / non-leak (candidate)",
+    "CWE-20": "Referential (candidate)",
+    "CWE-400": "Bounded (candidate)",
+    "CWE-770": "Bounded (candidate)",
+    "CWE-863": "Bounded (candidate)",
+    "CWE-862": "Referential (candidate)"
+  },
+  "bucket_totals": {
+    "has_commit": 21091,
+    "no_link": 15094,
+    "pr_only": 1988,
+    "small_no_link": 57
+  },
+  "total_advisories": 38230,
+  "distinct_cves": 33440
+}

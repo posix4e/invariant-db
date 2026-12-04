@@ -1,0 +1,3 @@
+# Same style as miner/pyproject.toml; the rule set is ruff's default, as CI runs it.
+line-length = 100
+target-version = "py312"

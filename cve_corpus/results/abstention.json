@@ -1,0 +1,70 @@
+{
+  "fixtures": 34166,
+  "current_threshold": 0.5,
+  "weights": {
+    "top": 6.6437,
+    "gap": 2.0136,
+    "n_matched": -0.1811,
+    "specificity": -1.5087,
+    "second": 4.63,
+    "bias": -3.8751
+  },
+  "score_threshold_sweep": [
+    {
+      "threshold": 0.3,
+      "covered_answered": 0.9353,
+      "covered_correct@1": 0.1361,
+      "uncovered_fp_rate": 0.9012
+    },
+    {
+      "threshold": 0.4,
+      "covered_answered": 0.8658,
+      "covered_correct@1": 0.1408,
+      "uncovered_fp_rate": 0.81
+    },
+    {
+      "threshold": 0.5,
+      "covered_answered": 0.6371,
+      "covered_correct@1": 0.1673,
+      "uncovered_fp_rate": 0.5342
+    },
+    {
+      "threshold": 0.6,
+      "covered_answered": 0.3312,
+      "covered_correct@1": 0.2176,
+      "uncovered_fp_rate": 0.2478
+    },
+    {
+      "threshold": 0.7,
+      "covered_answered": 0.0797,
+      "covered_correct@1": 0.3296,
+      "uncovered_fp_rate": 0.052
+    },
+    {
+      "threshold": 0.8,
+      "covered_answered": 0.0041,
+      "covered_correct@1": 0.4815,
+      "uncovered_fp_rate": 0.0024
+    }
+  ],
+  "learned_gate_holdout": [
+    {
+      "gate": 0.3,
+      "covered_answered": 0.0557,
+      "covered_correct@1": 0.3702,
+      "uncovered_fp_rate": 0.0277
+    },
+    {
+      "gate": 0.5,
+      "covered_answered": 0.0009,
+      "covered_correct@1": 1.0,
+      "uncovered_fp_rate": 0.0003
+    },
+    {
+      "gate": 0.7,
+      "covered_answered": 0.0,
+      "covered_correct@1": 0.0,
+      "uncovered_fp_rate": 0.0
+    }
+  ]
+}

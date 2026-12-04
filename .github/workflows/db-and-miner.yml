@@ -34,7 +34,7 @@ jobs:
         run: pip install -c miner/constraints.txt -e "./miner[dev]"
 
       - name: Lint with ruff
-        run: ruff check miner benchmarks .github/workflows/scripts
+        run: ruff check miner benchmarks cve_corpus .github/workflows/scripts
 
       - name: Validate DuckDB schema
         run: python -c "from invariant_miner.db import init_db; init_db(':memory:')"
@@ -61,3 +61,8 @@ jobs:
 
       - name: Run pytest
         run: pytest miner
+
+      # Separate invocation: miner/pyproject.toml configures the run above, and pytest reads
+      # one configuration per run.
+      - name: Run the CVE corpus tests
+        run: pytest cve_corpus
