@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -66,7 +68,9 @@ def test_create_embedding_provider_and_fastembed_dedupe() -> None:
                 for i, t in enumerate(texts)
             ]
 
-    with patch("fastembed.TextEmbedding", FakeTextEmbedding):
+    fake_mod = ModuleType("fastembed")
+    fake_mod.TextEmbedding = FakeTextEmbedding  # type: ignore[attr-defined]
+    with patch.dict(sys.modules, {"fastembed": fake_mod}):
         prov = FastEmbedProvider(model_name=DEFAULT_FASTEMBED_MODEL, batch_size=32, parallel=4)
         vecs = prov.fit_embed(["long_expr > 0", "b > 0", "long_expr > 0"])
         qvec = prov.embed_query("b > 0")
@@ -176,6 +180,10 @@ def test_dedupe_and_leiden_cross_repo_gating_and_incremental_assign() -> None:
     )
     assert dedup.keys == ["a <= b", "c == d"]
     assert dedup.member_groups == [[0, 2], [1]]
+
+    pytest.importorskip("hnswlib")
+    pytest.importorskip("igraph")
+    pytest.importorskip("leidenalg")
 
     conn = _seed_cluster_db()
     stats = cluster_predicates_leiden(
@@ -390,11 +398,14 @@ def test_parallel_and_staged_harvest_from_local_clones(tmp_path: Path) -> None:
         )
         assert r_embed["embedded_predicates"] == r_harvest["total_predicates"]
 
+        has_scale = all(
+            importlib.util.find_spec(pkg) is not None for pkg in ("hnswlib", "igraph", "leidenalg")
+        )
         r_cluster = harvest_from_manifest(
             conn,
             data_dir=data_dir,
             stage="cluster",
-            cluster_algorithm="leiden",
+            cluster_algorithm="leiden" if has_scale else "hdbscan",
             min_cluster_size=2,
             min_repos=2,
             min_distinct_exprs=2,
