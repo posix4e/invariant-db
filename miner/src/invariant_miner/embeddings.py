@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+import sys
+import time
+from pathlib import Path
+from typing import Any, Protocol
 
 import duckdb
 import numpy as np
@@ -11,6 +14,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.preprocessing import normalize
 
 from invariant_miner.db import stage_update
+
+DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 class EmbeddingProvider(Protocol):
@@ -81,27 +86,156 @@ class LocalLSAEmbeddingProvider:
         return normed[0].tolist()
 
 
+class FastEmbedProvider:
+    """Frozen dense code/text embedding provider powered by fastembed (ONNX Runtime).
+
+    Requires optional `[scale]` dependencies (`pip install -e "./miner[scale]"`).
+    """
+
+    def __init__(
+        self,
+        model_name: str = DEFAULT_FASTEMBED_MODEL,
+        *,
+        threads: int | None = None,
+        batch_size: int = 64,
+        parallel: int | None = None,
+        cache_dir: str | Path | None = None,
+    ) -> None:
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise ImportError(
+                "FastEmbedProvider requires optional [scale] dependencies. "
+                'Install with: pip install -e "./miner[scale]"'
+            ) from exc
+
+        eff_threads = threads
+        if parallel is not None and parallel > 1 and eff_threads is None:
+            eff_threads = 1
+
+        kwargs: dict[str, Any] = {}
+        if eff_threads is not None and eff_threads > 0:
+            kwargs["threads"] = eff_threads
+        if cache_dir is not None:
+            kwargs["cache_dir"] = str(cache_dir)
+
+        self.model_name = model_name
+        self.batch_size = max(1, int(batch_size))
+        self.parallel = parallel if (parallel is not None and parallel > 0) else None
+        self._embedder = TextEmbedding(model_name=model_name, **kwargs)
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """Embed `texts` into L2-normalized float vectors, deduplicating and length-sorting."""
+        if not texts:
+            return []
+        unique_texts: list[str] = []
+        idx_map: dict[str, int] = {}
+        order: list[int] = []
+        for text in texts:
+            pos = idx_map.get(text)
+            if pos is None:
+                pos = len(unique_texts)
+                idx_map[text] = pos
+                unique_texts.append(text)
+            order.append(pos)
+
+        # Length-sorting keeps sequence padding tight inside each transformer batch.
+        sorted_indices = sorted(range(len(unique_texts)), key=lambda i: len(unique_texts[i]))
+        sorted_texts = [unique_texts[i] for i in sorted_indices]
+
+        t0 = time.monotonic()
+        total_unique = len(sorted_texts)
+        sorted_vecs: list[np.ndarray] = []
+        for vec in self._embedder.embed(
+            sorted_texts,
+            batch_size=self.batch_size,
+            parallel=self.parallel,
+        ):
+            sorted_vecs.append(vec)
+            done = len(sorted_vecs)
+            if total_unique >= 10_000 and (done % 10_000 == 0 or done == total_unique):
+                elapsed = time.monotonic() - t0
+                rate = done / max(elapsed, 1e-6)
+                print(
+                    f"[embed] {done}/{total_unique} unique cards ({rate:.1f}/s, {elapsed:.1f}s)",
+                    file=sys.stderr,
+                )
+
+        raw_ordered: list[np.ndarray | None] = [None] * total_unique
+        for orig_pos, vec in zip(sorted_indices, sorted_vecs, strict=True):
+            raw_ordered[orig_pos] = vec
+        raw = np.asarray(raw_ordered, dtype=np.float32)
+        normed = normalize(raw, norm="l2").astype(np.float32)
+        rows = [row.tolist() for row in normed]
+        return [rows[pos] for pos in order]
+
+    def fit_embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed `texts` into the frozen embedding space."""
+        return self.embed_batch(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        """Embed a single query string into the same vector space."""
+        return self.embed_batch([text])[0]
+
+
+def create_embedding_provider(
+    backend: str = "lsa",
+    *,
+    n_components: int = 128,
+    model_name: str = DEFAULT_FASTEMBED_MODEL,
+    threads: int | None = None,
+    batch_size: int = 64,
+    parallel: int | None = None,
+    cache_dir: str | Path | None = None,
+) -> EmbeddingProvider:
+    """Instantiate either zero-dep `lsa` or dense ONNX `fastembed` embedding provider."""
+    if backend == "lsa":
+        return LocalLSAEmbeddingProvider(n_components=n_components)
+    if backend == "fastembed":
+        return FastEmbedProvider(
+            model_name=model_name,
+            threads=threads,
+            batch_size=batch_size,
+            parallel=parallel,
+            cache_dir=cache_dir,
+        )
+    raise ValueError(f"Unsupported embedding backend: {backend!r} (expected 'lsa' or 'fastembed')")
+
+
 def upsert_predicate_embeddings(
     conn: duckdb.DuckDBPyConnection,
     predicate_ids: list[str],
     model_name: str,
     vectors: list[list[float]],
+    *,
+    chunk_size: int = 25_000,
 ) -> int:
-    """Update `mined_predicates` embedding columns cleanly via a temporary staging table."""
+    """Update `mined_predicates` embedding columns cleanly via chunked staging updates."""
     if not predicate_ids:
         return 0
-    rows = list(zip(predicate_ids, [model_name] * len(predicate_ids), vectors, strict=True))
-    stage_update(
-        conn,
-        temp_table="_tmp_pred_emb",
-        columns_ddl="predicate_id VARCHAR PRIMARY KEY, embedding_model VARCHAR, embedding FLOAT[]",
-        rows=rows,
-        update_sql="""
-            UPDATE mined_predicates AS mp
-            SET embedding_model = t.embedding_model,
-                embedding = t.embedding
-            FROM _tmp_pred_emb AS t
-            WHERE mp.predicate_id = t.predicate_id
-        """,
-    )
-    return len(predicate_ids)
+    total = len(predicate_ids)
+    step = max(1, int(chunk_size))
+    for start in range(0, total, step):
+        end = min(start + step, total)
+        rows = list(
+            zip(
+                predicate_ids[start:end],
+                [model_name] * (end - start),
+                vectors[start:end],
+                strict=True,
+            )
+        )
+        stage_update(
+            conn,
+            temp_table="_tmp_pred_emb",
+            columns_ddl="predicate_id VARCHAR PRIMARY KEY, embedding_model VARCHAR, embedding FLOAT[]",
+            rows=rows,
+            update_sql="""
+                UPDATE mined_predicates AS mp
+                SET embedding_model = t.embedding_model,
+                    embedding = t.embedding
+                FROM _tmp_pred_emb AS t
+                WHERE mp.predicate_id = t.predicate_id
+            """,
+        )
+    return total

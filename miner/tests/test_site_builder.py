@@ -75,9 +75,10 @@ def _all_evidence(payload: dict) -> list[dict]:
 def test_build_site_generates_complete_bundle_and_data_json(built) -> None:
     """`build_site` copies the web assets and writes a data.json that matches the database."""
     out_dir, summary, payload = built
-    for fname in ("index.html", "styles.css", "app.js", "data.json", ".nojekyll", "favicon.svg",
-                  "favicon.ico"):  # fmt: skip
+    for fname in ("index.html", "paper.html", "styles.css", "app.js", "paper.js", "data.json",
+                  ".nojekyll", "favicon.svg", "favicon.ico"):  # fmt: skip
         assert (out_dir / fname).is_file(), f"Missing {fname}"
+    assert "./paper.html" in (WEB_DIR / "index.html").read_text(encoding="utf-8")
 
     expected = payload["_expected_counts"]
     for key, value in expected.items():
@@ -427,8 +428,15 @@ def test_no_hard_coded_data_dependent_numbers(path: Path) -> None:
         assert re.search(r'id="kpi-predicates">—<', text)
 
 
-def test_page_has_a_csp_and_no_inline_code() -> None:
-    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    ("html_name", "expected_script"),
+    [
+        ("index.html", '<script src="./app.js" defer>'),
+        ("paper.html", '<script src="./paper.js" defer>'),
+    ],
+)
+def test_page_has_a_csp_and_no_inline_code(html_name: str, expected_script: str) -> None:
+    html = (WEB_DIR / html_name).read_text(encoding="utf-8")
     csp = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', html)
     assert csp is not None
     policy = dict(part.strip().split(" ", 1) for part in csp.group(1).split(";") if part.strip())
@@ -438,7 +446,7 @@ def test_page_has_a_csp_and_no_inline_code() -> None:
     assert "unsafe-inline" not in csp.group(1) and "unsafe-eval" not in csp.group(1)
 
     # Nothing the policy would have to make an exception for.
-    assert re.findall(r"<script\b[^>]*>", html) == ['<script src="./app.js" defer>']
+    assert re.findall(r"<script\b[^>]*>", html) == [expected_script]
     assert "<style" not in html
     assert not re.search(r"\sstyle\s*=", html)
     assert not re.search(r"\son[a-z]+\s*=", html)
@@ -449,10 +457,10 @@ def test_page_has_a_csp_and_no_inline_code() -> None:
         assert href.startswith(("#", "./", "https://")), href
 
 
-def test_app_js_only_links_to_https_and_never_injects_markup() -> None:
-    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+@pytest.mark.parametrize("js_name", ["app.js", "paper.js"])
+def test_js_files_are_safe_and_csp_compliant(js_name: str) -> None:
+    js = (WEB_DIR / js_name).read_text(encoding="utf-8")
     assert 'url.protocol === "https:"' in js
-    # Exactly one place writes an href, and it goes through the protocol check.
     assert js.count('setAttribute("href"') == 1
     guarded = re.search(
         r'const safe = safeHref\(v\);\s*if \(safe\) node\.setAttribute\("href", safe\);', js
@@ -461,11 +469,19 @@ def test_app_js_only_links_to_https_and_never_injects_markup() -> None:
     assert not re.search(r"\.href\s*=[^=]", js)
     for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
         assert forbidden not in js
-    # CSP-compatible styling: no style attributes, only CSSOM property writes.
     assert 'setAttribute("style"' not in js and "style:" not in js
 
-    # The states the audit found missing are present.
+
+def test_app_js_states_and_paper_ids_match_html() -> None:
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
     for needle in ("explorer-empty", "load-error", "modal-open", "lastFocus", "trapFocus"):
         assert needle in js
     css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
     assert "body.modal-open" in css and "minmax(0, 1fr)" in css
+
+    paper_html = (WEB_DIR / "paper.html").read_text(encoding="utf-8")
+    paper_js = (WEB_DIR / "paper.js").read_text(encoding="utf-8")
+    referenced_ids = set(re.findall(r'(?:setText|getElementById)\("([^"]+)"', paper_js))
+    assert referenced_ids
+    for element_id in sorted(referenced_ids):
+        assert f'id="{element_id}"' in paper_html, f"Missing id={element_id!r} in paper.html"

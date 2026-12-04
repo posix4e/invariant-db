@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from invariant_miner.query.tokens import _tokenize_doc
 
@@ -377,38 +380,49 @@ _CONCEPT_SINGLE, _CONCEPT_PHRASES = _build_concept_index()
 _PHRASE_LENGTHS = tuple(sorted({len(k) for k in _CONCEPT_PHRASES}))
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Analysis:
     """Ranking terms of one text: stems and `~concept` keys, with how each concept arose."""
 
-    terms: list[str] = field(default_factory=list)
-    surface: dict[str, str] = field(default_factory=dict)
+    terms: tuple[str, ...] = ()
+    surface: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     # concept key -> stems of the single words that produced it (`_PHRASE_TRIGGER` for a phrase)
-    triggers: dict[str, set[str]] = field(default_factory=dict)
+    triggers: Mapping[str, frozenset[str]] = field(default_factory=lambda: MappingProxyType({}))
 
 
-def _analyze(text: str, *, expand_concepts: bool = True) -> _Analysis:
-    """Turn text into ranking terms (stems plus `~concept` keys) and their surface forms."""
+@functools.lru_cache(maxsize=16_384)
+def _analyze_cached(text: str, expand_concepts: bool) -> _Analysis:
     raw = _tokenize_doc(text)
     stems = [_stem(tok) for tok in raw]
-    out = _Analysis()
+    terms: list[str] = []
+    surface: dict[str, str] = {}
+    triggers: dict[str, set[str]] = {}
     for tok, stem in zip(raw, stems, strict=True):
         if tok in _RANK_STOPWORDS or stem in _RANK_STOP_STEMS:
             continue
-        out.terms.append(stem)
-        out.surface.setdefault(stem, tok)
+        terms.append(stem)
+        surface.setdefault(stem, tok)
         if expand_concepts:
             for concept in _CONCEPT_SINGLE.get(stem, ()):
                 key = _CONCEPT_PREFIX + concept
-                out.terms.append(key)
-                out.surface.setdefault(key, tok)
-                out.triggers.setdefault(key, set()).add(stem)
+                terms.append(key)
+                surface.setdefault(key, tok)
+                triggers.setdefault(key, set()).add(stem)
     if expand_concepts:
         for n in _PHRASE_LENGTHS:
             for i in range(len(stems) - n + 1):
                 for concept in _CONCEPT_PHRASES.get(tuple(stems[i : i + n]), ()):
                     key = _CONCEPT_PREFIX + concept
-                    out.terms.append(key)
-                    out.surface.setdefault(key, " ".join(raw[i : i + n]))
-                    out.triggers.setdefault(key, set()).add(_PHRASE_TRIGGER)
-    return out
+                    terms.append(key)
+                    surface.setdefault(key, " ".join(raw[i : i + n]))
+                    triggers.setdefault(key, set()).add(_PHRASE_TRIGGER)
+    return _Analysis(
+        terms=tuple(terms),
+        surface=MappingProxyType(surface),
+        triggers=MappingProxyType({k: frozenset(v) for k, v in triggers.items()}),
+    )
+
+
+def _analyze(text: str, *, expand_concepts: bool = True) -> _Analysis:
+    """Turn text into ranking terms (stems plus `~concept` keys) and their surface forms."""
+    return _analyze_cached(text, expand_concepts)
