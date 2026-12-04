@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import duckdb
@@ -98,20 +100,458 @@ class DeterministicClusterSynthesizer:
         }
 
 
-def cluster_predicates(
+@dataclass(frozen=True)
+class DeduplicatedSignatures:
+    """Unique normalized expression buckets mapped back to predicate row indices."""
+
+    keys: list[str]
+    member_groups: list[list[int]]
+    sig_matrix: np.ndarray
+
+
+def _normalize_matrix(mat: np.ndarray) -> np.ndarray:
+    arr = np.asarray(mat, dtype=np.float32)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        return arr
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    safe = np.where(norms > 0, norms, 1.0)
+    return (arr / safe).astype(np.float32)
+
+
+def dedupe_for_clustering(
+    pred_ids: Sequence[str],
+    repo_ids: Sequence[str],
+    norm_exprs: Sequence[str],
+    mat: np.ndarray,
+) -> DeduplicatedSignatures:
+    """Collapse identical normalized expressions into unit-norm centroid buckets."""
+    del pred_ids, repo_ids  # kept on signature for future stratified dedupe keys
+    if len(norm_exprs) == 0:
+        return DeduplicatedSignatures(
+            keys=[],
+            member_groups=[],
+            sig_matrix=np.empty((0, mat.shape[1] if mat.ndim == 2 else 0), dtype=np.float32),
+        )
+
+    groups: dict[str, list[int]] = {}
+    for idx, expr in enumerate(norm_exprs):
+        key = " ".join((expr or "").strip().lower().split())
+        if not key:
+            key = f"__empty_{idx}"
+        groups.setdefault(key, []).append(idx)
+
+    keys = sorted(groups)
+    member_groups = [groups[k] for k in keys]
+    sig_vecs = [mat[idxs].mean(axis=0) for idxs in member_groups]
+    sig_mat = _normalize_matrix(np.vstack(sig_vecs))
+    return DeduplicatedSignatures(keys=keys, member_groups=member_groups, sig_matrix=sig_mat)
+
+
+def _chunked_executemany(
+    conn: duckdb.DuckDBPyConnection,
+    sql: str,
+    rows: list[tuple[Any, ...]],
+    *,
+    chunk_size: int = 25_000,
+) -> None:
+    if not rows:
+        return
+    step = max(1, int(chunk_size))
+    for start in range(0, len(rows), step):
+        conn.executemany(sql, rows[start : start + step])
+
+
+def _build_cluster_rows(
+    groups: Sequence[list[int]],
+    *,
+    algorithm: str,
+    pred_ids: Sequence[str],
+    repo_ids: Sequence[str],
+    source_kinds: Sequence[str],
+    exprs: Sequence[str],
+    norm_exprs: Sequence[str],
+    var_lists: Sequence[list[str]],
+    mat: np.ndarray,
+    synth: ClusterSynthesizer,
+    min_repos: int = 1,
+    min_distinct_exprs: int = 1,
+    drop_noise: bool = False,
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], int, int]:
+    cluster_rows: list[tuple[Any, ...]] = []
+    membership_rows: list[tuple[Any, ...]] = []
+    tier2_clusters = 0
+    noise_clusters = 0
+
+    for indices in groups:
+        distinct_repos = {repo_ids[i] for i in indices}
+        distinct_exprs = {
+            " ".join((norm_exprs[i] or exprs[i] or "").strip().lower().split()) for i in indices
+        } - {""}
+        is_noise = len(distinct_repos) < min_repos or len(distinct_exprs) < min_distinct_exprs
+        if is_noise and drop_noise:
+            noise_clusters += 1
+            continue
+
+        sub_mat = mat[indices]
+        centroid = sub_mat.mean(axis=0)
+        norm = float(np.linalg.norm(centroid))
+        if norm > 0:
+            centroid = centroid / norm
+        centroid_list = centroid.astype(np.float32).tolist()
+
+        member_vars = [v for i in indices for v in var_lists[i]]
+        sample_exprs = [exprs[i] for i in indices[:6]]
+        member_kinds = [source_kinds[i] for i in indices]
+
+        # The id is derived from the full member set, so it is independent of algorithm label
+        # numbering and changes whenever membership changes: a reviewed label can never be
+        # applied silently to a different set of predicates.
+        member_key = "|".join(sorted(pred_ids[i] for i in indices))
+        cid_hash = hashlib.sha256(f"members:{member_key}".encode()).hexdigest()[:12]
+        cluster_id = f"cluster:{cid_hash}"
+        meta = synth.synthesize(
+            member_vars=member_vars,
+            sample_exprs=sample_exprs,
+            source_kinds=member_kinds,
+        )
+        structural_hint = "Noise" if is_noise else meta["structural_hint"]
+        if is_noise:
+            noise_clusters += 1
+        else:
+            tier2_clusters += 1
+
+        cluster_rows.append(
+            (
+                cluster_id,
+                algorithm,
+                meta["label"],
+                meta["summary"],
+                structural_hint,
+                meta["domain_hints"],
+                len(indices),
+                centroid_list,
+            )
+        )
+
+        # Confidence = cosine similarity to normalized centroid (since rows are L2-normalized)
+        for i in indices:
+            vec = mat[i]
+            vnorm = float(np.linalg.norm(vec))
+            conf = float(np.dot(vec / vnorm, centroid)) if vnorm > 0 else 0.5
+            membership_rows.append((cluster_id, pred_ids[i], max(0.0, min(1.0, conf))))
+
+    return cluster_rows, membership_rows, tier2_clusters, noise_clusters
+
+
+def cluster_predicates_leiden(
     conn: duckdb.DuckDBPyConnection,
     *,
-    min_cluster_size: int = 8,
-    min_samples: int = 3,
+    min_cluster_size: int = 5,
+    min_repos: int = 2,
+    min_distinct_exprs: int = 3,
+    k_neighbors: int = 20,
+    min_similarity: float = 0.78,
+    resolution: float = 1.5,
+    seed: int = 42,
+    threads: int = 0,
+    drop_noise: bool = False,
     synthesizer: ClusterSynthesizer | None = None,
-) -> dict[str, int]:
-    """Run HDBSCAN over `mined_predicates.embedding`, synthesize labels, and persist clusters."""
+) -> dict[str, Any]:
+    """Cluster `mined_predicates` via structural pre-dedupe, HNSW k-NN graph, and Leiden.
+
+    Requires optional `[scale]` dependencies (`hnswlib`, `igraph`, `leidenalg`).
+    """
+    try:
+        import hnswlib
+        import igraph as ig
+        import leidenalg
+    except ImportError as exc:
+        raise ImportError(
+            "Leiden clustering requires optional [scale] dependencies. "
+            'Install with: pip install -e "./miner[scale]"'
+        ) from exc
+
     rows = conn.execute(
         """
         SELECT
             predicate_id,
+            repo_id,
             source_kind,
             COALESCE(raw_expression, normalized_expr) AS expr_text,
+            COALESCE(normalized_expr, raw_expression) AS norm_text,
+            variable_names,
+            embedding
+        FROM mined_predicates
+        WHERE embedding IS NOT NULL
+        ORDER BY predicate_id ASC
+        """
+    ).fetchall()
+    if not rows:
+        return {
+            "predicates": 0,
+            "unique_signatures": 0,
+            "raw_communities": 0,
+            "clusters": 0,
+            "tier2_clusters": 0,
+            "noise_clusters": 0,
+            "filtered_too_small": 0,
+            "memberships": 0,
+            "coverage_pct": 0.0,
+        }
+
+    synth = synthesizer or DeterministicClusterSynthesizer()
+    pred_ids = [r[0] for r in rows]
+    repo_ids = [r[1] for r in rows]
+    source_kinds = [r[2] for r in rows]
+    exprs = [r[3] or "" for r in rows]
+    norm_exprs = [r[4] or "" for r in rows]
+    var_lists = [r[5] or [] for r in rows]
+    mat = _normalize_matrix(np.array([r[6] for r in rows], dtype=np.float32))
+
+    dedup = dedupe_for_clustering(pred_ids, repo_ids, norm_exprs, mat)
+    n_sigs = len(dedup.keys)
+    dim = int(dedup.sig_matrix.shape[1]) if n_sigs else 0
+
+    communities: list[list[int]] = []
+    if n_sigs >= 2 and dim > 0:
+        index = hnswlib.Index(space="cosine", dim=dim)
+        ef_c = min(200, max(50, n_sigs))
+        index.init_index(
+            max_elements=n_sigs,
+            ef_construction=ef_c,
+            M=32,
+            random_seed=seed,
+        )
+        if threads > 0:
+            index.set_num_threads(threads)
+        index.add_items(dedup.sig_matrix, list(range(n_sigs)))
+        k_query = min(max(2, k_neighbors + 1), n_sigs)
+        index.set_ef(max(ef_c, k_query * 2))
+        labels_knn, distances_knn = index.knn_query(dedup.sig_matrix, k=k_query)
+
+        edges: dict[tuple[int, int], float] = {}
+        for u in range(n_sigs):
+            for v_raw, dist in zip(labels_knn[u], distances_knn[u], strict=True):
+                v = int(v_raw)
+                if v == u or v < 0:
+                    continue
+                sim = 1.0 - float(dist)
+                if sim < min_similarity:
+                    continue
+                a, b = (u, v) if u < v else (v, u)
+                prev = edges.get((a, b))
+                if prev is None or sim > prev:
+                    edges[(a, b)] = sim
+
+        graph = ig.Graph(n=n_sigs, edges=list(edges.keys()), directed=False)
+        if edges:
+            graph.es["weight"] = list(edges.values())
+            partition = leidenalg.find_partition(
+                graph,
+                leidenalg.RBConfigurationVertexPartition,
+                weights="weight",
+                resolution_parameter=resolution,
+                seed=seed,
+            )
+            communities = [list(c) for c in partition]
+        else:
+            communities = [[i] for i in range(n_sigs)]
+    elif n_sigs == 1:
+        communities = [[0]]
+
+    expanded_groups: list[list[int]] = []
+    filtered_too_small = 0
+    for sig_indices in communities:
+        pred_indices = sorted(i for sig_i in sig_indices for i in dedup.member_groups[sig_i])
+        if len(pred_indices) < min_cluster_size:
+            filtered_too_small += 1
+            continue
+        expanded_groups.append(pred_indices)
+
+    # Clear previous cluster state cleanly
+    conn.execute("DELETE FROM invariant_cluster_links")
+    conn.execute("DELETE FROM cluster_memberships")
+    conn.execute("DELETE FROM invariant_clusters")
+
+    cluster_rows, membership_rows, tier2_clusters, noise_clusters = _build_cluster_rows(
+        expanded_groups,
+        algorithm="leiden",
+        pred_ids=pred_ids,
+        repo_ids=repo_ids,
+        source_kinds=source_kinds,
+        exprs=exprs,
+        norm_exprs=norm_exprs,
+        var_lists=var_lists,
+        mat=mat,
+        synth=synth,
+        min_repos=min_repos,
+        min_distinct_exprs=min_distinct_exprs,
+        drop_noise=drop_noise,
+    )
+
+    _chunked_executemany(
+        conn,
+        """
+        INSERT INTO invariant_clusters (
+            cluster_id, algorithm, label, summary, structural_hint,
+            domain_hints, member_count, centroid
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        cluster_rows,
+    )
+    _chunked_executemany(
+        conn,
+        """
+        INSERT INTO cluster_memberships (cluster_id, predicate_id, confidence)
+        VALUES (?, ?, ?)
+        """,
+        membership_rows,
+    )
+
+    coverage_pct = round(100.0 * len(membership_rows) / len(rows), 2) if rows else 0.0
+    return {
+        "predicates": len(rows),
+        "unique_signatures": n_sigs,
+        "raw_communities": len(communities),
+        "clusters": len(cluster_rows),
+        "tier2_clusters": tier2_clusters,
+        "noise_clusters": noise_clusters,
+        "filtered_too_small": filtered_too_small,
+        "memberships": len(membership_rows),
+        "coverage_pct": coverage_pct,
+    }
+
+
+def assign_to_existing_clusters(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    assign_threshold: float = 0.85,
+    threads: int = 0,
+    seed: int = 42,
+) -> dict[str, int]:
+    """Attach unclustered predicates to nearest non-Noise cluster centroids above threshold."""
+    try:
+        import hnswlib
+    except ImportError as exc:
+        raise ImportError(
+            "assign_to_existing_clusters requires optional [scale] dependencies. "
+            'Install with: pip install -e "./miner[scale]"'
+        ) from exc
+
+    cluster_rows = conn.execute(
+        """
+        SELECT cluster_id, centroid, COALESCE(member_count, 0)
+        FROM invariant_clusters
+        WHERE centroid IS NOT NULL
+          AND COALESCE(structural_hint, '') <> 'Noise'
+        ORDER BY cluster_id ASC
+        """
+    ).fetchall()
+    unclustered = conn.execute(
+        """
+        SELECT mp.predicate_id, mp.embedding
+        FROM mined_predicates AS mp
+        LEFT JOIN cluster_memberships AS cm
+            ON cm.predicate_id = mp.predicate_id
+        WHERE cm.predicate_id IS NULL
+          AND mp.embedding IS NOT NULL
+        ORDER BY mp.predicate_id ASC
+        """
+    ).fetchall()
+
+    if not cluster_rows or not unclustered:
+        return {"assigned": 0, "unassigned": len(unclustered)}
+
+    cids = [r[0] for r in cluster_rows]
+    counts = {r[0]: int(r[2]) for r in cluster_rows}
+    centroids = _normalize_matrix(np.array([r[1] for r in cluster_rows], dtype=np.float32))
+    dim = int(centroids.shape[1])
+
+    index = hnswlib.Index(space="cosine", dim=dim)
+    index.init_index(
+        max_elements=len(cids),
+        ef_construction=min(200, max(50, len(cids))),
+        M=32,
+        random_seed=seed,
+    )
+    if threads > 0:
+        index.set_num_threads(threads)
+    index.add_items(centroids, list(range(len(cids))))
+    index.set_ef(max(50, min(200, len(cids))))
+
+    q_ids = [r[0] for r in unclustered]
+    q_vecs = _normalize_matrix(np.array([r[1] for r in unclustered], dtype=np.float32))
+    nn_idx, nn_dist = index.knn_query(q_vecs, k=1)
+
+    new_memberships: list[tuple[str, str, float]] = []
+    added_counts: Counter[str] = Counter()
+    for pid, idx_arr, dist_arr in zip(q_ids, nn_idx, nn_dist, strict=True):
+        c_idx = int(idx_arr[0])
+        sim = 1.0 - float(dist_arr[0])
+        if sim >= assign_threshold:
+            cid = cids[c_idx]
+            conf = max(0.0, min(1.0, sim))
+            new_memberships.append((cid, pid, conf))
+            added_counts[cid] += 1
+
+    if new_memberships:
+        _chunked_executemany(
+            conn,
+            "INSERT INTO cluster_memberships (cluster_id, predicate_id, confidence) VALUES (?, ?, ?)",
+            new_memberships,
+        )
+        conn.executemany(
+            "UPDATE invariant_clusters SET member_count = ? WHERE cluster_id = ?",
+            [(counts[cid] + delta, cid) for cid, delta in added_counts.items()],
+        )
+
+    assigned = len(new_memberships)
+    return {"assigned": assigned, "unassigned": len(unclustered) - assigned}
+
+
+def cluster_predicates(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    algorithm: str = "hdbscan",
+    min_cluster_size: int = 8,
+    min_samples: int = 3,
+    min_repos: int = 2,
+    min_distinct_exprs: int = 3,
+    k_neighbors: int = 20,
+    min_similarity: float = 0.78,
+    resolution: float = 1.5,
+    seed: int = 42,
+    threads: int = 0,
+    drop_noise: bool = False,
+    synthesizer: ClusterSynthesizer | None = None,
+) -> dict[str, Any]:
+    """Cluster `mined_predicates.embedding` with HDBSCAN (default) or ANN+Leiden."""
+    if algorithm == "leiden":
+        return cluster_predicates_leiden(
+            conn,
+            min_cluster_size=min_cluster_size,
+            min_repos=min_repos,
+            min_distinct_exprs=min_distinct_exprs,
+            k_neighbors=k_neighbors,
+            min_similarity=min_similarity,
+            resolution=resolution,
+            seed=seed,
+            threads=threads,
+            drop_noise=drop_noise,
+            synthesizer=synthesizer,
+        )
+    if algorithm != "hdbscan":
+        raise ValueError(f"Unsupported clustering algorithm: {algorithm!r}")
+
+    rows = conn.execute(
+        """
+        SELECT
+            predicate_id,
+            repo_id,
+            source_kind,
+            COALESCE(raw_expression, normalized_expr) AS expr_text,
+            COALESCE(normalized_expr, raw_expression) AS norm_text,
             variable_names,
             embedding
         FROM mined_predicates
@@ -124,10 +564,12 @@ def cluster_predicates(
 
     synth = synthesizer or DeterministicClusterSynthesizer()
     pred_ids = [r[0] for r in rows]
-    source_kinds = [r[1] for r in rows]
-    exprs = [r[2] or "" for r in rows]
-    var_lists = [r[3] or [] for r in rows]
-    mat = np.array([r[4] for r in rows], dtype=np.float32)
+    repo_ids = [r[1] for r in rows]
+    source_kinds = [r[2] for r in rows]
+    exprs = [r[3] or "" for r in rows]
+    norm_exprs = [r[4] or "" for r in rows]
+    var_lists = [r[5] or [] for r in rows]
+    mat = np.array([r[6] for r in rows], dtype=np.float32)
 
     if len(rows) >= min_cluster_size:
         eff_min_samples = min(min_samples, max(1, min_cluster_size - 1))
@@ -152,71 +594,42 @@ def cluster_predicates(
             continue
         grouped.setdefault(lbl, []).append(idx)
 
-    cluster_rows: list[tuple[Any, ...]] = []
-    membership_rows: list[tuple[Any, ...]] = []
+    groups = [grouped[lbl] for lbl in sorted(grouped)]
+    cluster_rows, membership_rows, _tier2, _noise = _build_cluster_rows(
+        groups,
+        algorithm="hdbscan",
+        pred_ids=pred_ids,
+        repo_ids=repo_ids,
+        source_kinds=source_kinds,
+        exprs=exprs,
+        norm_exprs=norm_exprs,
+        var_lists=var_lists,
+        mat=mat,
+        synth=synth,
+        min_repos=1,
+        min_distinct_exprs=1,
+        drop_noise=False,
+    )
 
-    for _lbl, indices in sorted(grouped.items()):
-        sub_mat = mat[indices]
-        centroid = sub_mat.mean(axis=0)
-        norm = float(np.linalg.norm(centroid))
-        if norm > 0:
-            centroid = centroid / norm
-        centroid_list = centroid.astype(np.float32).tolist()
-
-        member_vars = [v for i in indices for v in var_lists[i]]
-        sample_exprs = [exprs[i] for i in indices[:6]]
-        member_kinds = [source_kinds[i] for i in indices]
-
-        # The id is derived from the full member set, so it is independent of HDBSCAN's label
-        # numbering and changes whenever membership changes: a reviewed label can never be
-        # applied silently to a different set of predicates.
-        member_key = "|".join(sorted(pred_ids[i] for i in indices))
-        cid_hash = hashlib.sha256(f"members:{member_key}".encode()).hexdigest()[:12]
-        cluster_id = f"cluster:{cid_hash}"
-        meta = synth.synthesize(
-            member_vars=member_vars,
-            sample_exprs=sample_exprs,
-            source_kinds=member_kinds,
+    _chunked_executemany(
+        conn,
+        """
+        INSERT INTO invariant_clusters (
+            cluster_id, algorithm, label, summary, structural_hint,
+            domain_hints, member_count, centroid
         )
-        cluster_rows.append(
-            (
-                cluster_id,
-                "hdbscan",
-                meta["label"],
-                meta["summary"],
-                meta["structural_hint"],
-                meta["domain_hints"],
-                len(indices),
-                centroid_list,
-            )
-        )
-
-        # Confidence = cosine similarity to normalized centroid (since rows are L2-normalized)
-        for i in indices:
-            vec = mat[i]
-            vnorm = float(np.linalg.norm(vec))
-            conf = float(np.dot(vec / vnorm, centroid)) if vnorm > 0 else 0.5
-            membership_rows.append((cluster_id, pred_ids[i], max(0.0, min(1.0, conf))))
-
-    if cluster_rows:
-        conn.executemany(
-            """
-            INSERT INTO invariant_clusters (
-                cluster_id, algorithm, label, summary, structural_hint,
-                domain_hints, member_count, centroid
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            cluster_rows,
-        )
-    if membership_rows:
-        conn.executemany(
-            """
-            INSERT INTO cluster_memberships (cluster_id, predicate_id, confidence)
-            VALUES (?, ?, ?)
-            """,
-            membership_rows,
-        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        cluster_rows,
+    )
+    _chunked_executemany(
+        conn,
+        """
+        INSERT INTO cluster_memberships (cluster_id, predicate_id, confidence)
+        VALUES (?, ?, ?)
+        """,
+        membership_rows,
+    )
 
     return {
         "predicates": len(rows),

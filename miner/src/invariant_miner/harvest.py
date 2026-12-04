@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import logging
 import os
 import shutil
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -20,7 +22,10 @@ from invariant_miner.clustering import cluster_predicates, link_clusters_to_cano
 from invariant_miner.db import init_db, stage_update
 from invariant_miner.diff_miner import mine_git_repo_bugfix_diffs, run_git
 from invariant_miner.embeddings import (
+    DEFAULT_FASTEMBED_MODEL,
+    EmbeddingProvider,
     LocalLSAEmbeddingProvider,
+    create_embedding_provider,
     upsert_predicate_embeddings,
 )
 from invariant_miner.extractors import EXT_LANGUAGE, extract_predicates_from_text, is_excluded_path
@@ -28,13 +33,15 @@ from invariant_miner.extractors.filters import GENERATED_SUFFIXES, SKIP_DIRS
 from invariant_miner.models import MinedPredicate
 from invariant_miner.normalizer import build_invariant_card, build_predicate_card, enrich_predicate
 from invariant_miner.sampler import (
+    CorpusEntry,
     GitHubSampler,
     detect_license_from_tree,
+    discover_permissive_repos,
     is_permissive_license,
     load_corpus_manifest,
     upsert_repo,
 )
-from invariant_miner.snapshots import _load_jsonl, export_snapshots, quote_sql_str
+from invariant_miner.snapshots import _load_jsonl, export_snapshots, quote_sql_str, rebuild_db
 
 logger = logging.getLogger(__name__)
 
@@ -276,13 +283,19 @@ def insert_predicates(conn: duckdb.DuckDBPyConnection, preds: list[MinedPredicat
     return len(rows)
 
 
-def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dict[str, int]:
-    """Compute local LSA embeddings for predicates, canonical invariants and cluster centroids.
+def embed_db(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    n_components: int = 128,
+    provider: EmbeddingProvider | None = None,
+) -> dict[str, int]:
+    """Compute embeddings for predicates, canonical invariants and cluster centroids.
 
     Existing clusters, memberships, links and bindings are preserved: the rows that reference
     the updated tables are set aside and restored, because DuckDB implements UPDATE as
-    DELETE+INSERT and would otherwise reject it. The LSA space is fitted on the predicate cards,
-    so vectors are only comparable within one call of this function.
+    DELETE+INSERT and would otherwise reject it. With the default LSA provider, vectors are
+    comparable only within one call of this function; dense frozen providers (`FastEmbedProvider`)
+    keep canonical and new predicate embeddings comparable across runs.
     """
     memberships = conn.execute("SELECT * FROM cluster_memberships").fetchall()
     links = conn.execute("SELECT * FROM invariant_cluster_links").fetchall()
@@ -301,7 +314,7 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
         """
     ).fetchall()
 
-    provider = LocalLSAEmbeddingProvider(n_components=n_components)
+    prov: EmbeddingProvider = provider or LocalLSAEmbeddingProvider(n_components=n_components)
     pred_ids: list[str] = []
     cards: list[str] = []
     for r in pred_rows:
@@ -325,8 +338,8 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
     embedded_canonicals = 0
     centroids = 0
     if cards:
-        vectors = provider.fit_embed(cards)
-        upsert_predicate_embeddings(conn, pred_ids, provider.model_name, vectors)
+        vectors = prov.fit_embed(cards)
+        upsert_predicate_embeddings(conn, pred_ids, prov.model_name, vectors)
 
         # Canonical invariants are embedded as queries into the same vector space.
         canon_rows = conn.execute(
@@ -338,9 +351,8 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
             """
         ).fetchall()
         if canon_rows:
-            ci_vals = []
-            for row in canon_rows:
-                card = build_invariant_card(
+            ci_cards = [
+                build_invariant_card(
                     name=row[1],
                     structural_pattern=row[2],
                     domains=row[3] or [],
@@ -349,7 +361,16 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
                     common_exceptions=row[6] or [],
                     inductive_helpers=row[7] or [],
                 )
-                ci_vals.append((row[0], provider.model_name, provider.embed_query(card)))
+                for row in canon_rows
+            ]
+            if hasattr(prov, "embed_batch"):
+                ci_vecs = prov.embed_batch(ci_cards)
+            else:
+                ci_vecs = [prov.embed_query(card) for card in ci_cards]
+            ci_vals = [
+                (row[0], prov.model_name, vec)
+                for row, vec in zip(canon_rows, ci_vecs, strict=True)
+            ]
             stage_update(
                 conn,
                 temp_table="_tmp_ci_emb",
@@ -411,21 +432,45 @@ def embed_and_cluster_db(
     conn: duckdb.DuckDBPyConnection,
     *,
     n_components: int = 128,
+    embedding_backend: str = "lsa",
+    embedding_model: str = DEFAULT_FASTEMBED_MODEL,
+    batch_size: int = 64,
+    parallel: int | None = None,
+    cluster_algorithm: str = "hdbscan",
     min_cluster_size: int = 12,
+    min_repos: int = 1,
+    min_distinct_exprs: int = 1,
+    k_neighbors: int = 20,
+    min_similarity: float = 0.78,
+    resolution: float = 1.5,
+    threads: int = 0,
     auto_link: bool = False,
 ) -> dict[str, Any]:
-    """Embed everything, then re-cluster the predicates with HDBSCAN from scratch.
-
-    Existing clusters, memberships and links are discarded. Links from clusters to canonical
-    invariants are *not* created here unless `auto_link` is set: Tier-1 links come from a
-    reviewed label file (`apply_cluster_labels`).
-    """
+    """Embed everything, then cluster predicates (HDBSCAN default or ANN+Leiden)."""
     conn.execute("DELETE FROM invariant_cluster_links")
     conn.execute("DELETE FROM cluster_memberships")
     conn.execute("DELETE FROM invariant_clusters")
 
-    embed_stats = embed_db(conn, n_components=n_components)
-    cluster_stats = cluster_predicates(conn, min_cluster_size=min_cluster_size)
+    provider = create_embedding_provider(
+        embedding_backend,
+        n_components=n_components,
+        model_name=embedding_model,
+        threads=threads or None,
+        batch_size=batch_size,
+        parallel=parallel,
+    )
+    embed_stats = embed_db(conn, n_components=n_components, provider=provider)
+    cluster_stats = cluster_predicates(
+        conn,
+        algorithm=cluster_algorithm,
+        min_cluster_size=min_cluster_size,
+        min_repos=min_repos,
+        min_distinct_exprs=min_distinct_exprs,
+        k_neighbors=k_neighbors,
+        min_similarity=min_similarity,
+        resolution=resolution,
+        threads=threads,
+    )
     linked = link_clusters_to_canonical(conn) if auto_link else 0
     return {
         "embedded_predicates": embed_stats["embedded_predicates"],
@@ -460,83 +505,246 @@ def _known_repo_metadata(data_dir: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+def _mine_one_entry(
+    entry: CorpusEntry,
+    *,
+    clones_dir: Path,
+    known_meta: dict[str, Any] | None,
+    cap: int,
+    max_files: int,
+    clone_missing: bool,
+    keep_clones: bool,
+    clone_timeout: int,
+) -> dict[str, Any]:
+    """Worker-safe single-repository clone + mine step for `harvest_from_manifest`."""
+    repo_dir = clones_dir / entry.slug
+    try:
+        if not _ensure_repo_commit(
+            repo_dir,
+            entry.url,
+            entry.commit,
+            clone_missing=clone_missing,
+            timeout=clone_timeout,
+        ):
+            return {"status": "failed", "repo": entry.repo}
+
+        meta: dict[str, Any] = dict(known_meta or {})
+        if not meta:
+            meta = {"repo_id": entry.repo_id, "url": entry.url}
+        for key in ("license", "stars", "primary_lang"):
+            if entry.extra.get(key) is not None and meta.get(key) is None:
+                meta[key] = entry.extra[key]
+        meta["repo_id"] = entry.repo_id
+        meta["url"] = entry.url
+        meta["domain_hint"] = entry.domain_hint
+        if not meta.get("license"):
+            meta["license"] = detect_license_from_tree(repo_dir)
+
+        preds = mine_local_repo(
+            repo_dir,
+            repo_id=entry.repo_id,
+            license_spdx=meta.get("license"),
+            exclude=entry.exclude,
+            max_files=max_files,
+        )
+        total = len(preds)
+        preds = stratified_cap(preds, cap)
+        if not preds:
+            return {"status": "empty", "repo": entry.repo, "found": total}
+        return {
+            "status": "ok",
+            "repo": entry.repo,
+            "meta": meta,
+            "preds": preds,
+            "found": total,
+            "kept": len(preds),
+        }
+    except Exception as exc:  # noqa: BLE001 — isolate worker repo failures
+        logger.warning("Failed mining %s: %s", entry.repo, exc)
+        return {"status": "failed", "repo": entry.repo, "error": str(exc)}
+    finally:
+        if not keep_clones:
+            shutil.rmtree(repo_dir, ignore_errors=True)
+
+
+def _ensure_canonical_loaded(conn: duckdb.DuckDBPyConnection, data_dir: Path) -> None:
+    row = conn.execute("SELECT COUNT(*) FROM canonical_invariants").fetchone()
+    if row and int(row[0]) == 0:
+        _load_jsonl(conn, "canonical_invariants", data_dir / "canonical" / "canonical_invariants.jsonl")
+    row_lb = conn.execute("SELECT COUNT(*) FROM lean_bindings").fetchone()
+    if row_lb and int(row_lb[0]) == 0:
+        _load_jsonl(conn, "lean_bindings", data_dir / "canonical" / "lean_bindings.jsonl")
+
+
 def harvest_from_manifest(
     conn: duckdb.DuckDBPyConnection,
     *,
-    manifest_path: Path,
-    clones_dir: Path,
+    manifest_path: Path | None = None,
+    clones_dir: Path | None = None,
     data_dir: Path,
     embeddings_dir: Path | None = None,
     clone_missing: bool = True,
     keep_clones: bool = True,
+    clone_timeout: int = 150,
+    workers: int = 1,
+    max_predicates_override: int | None = None,
+    stage: str = "all",
+    n_components: int = 128,
+    embedding_backend: str = "lsa",
+    embedding_model: str = DEFAULT_FASTEMBED_MODEL,
+    batch_size: int = 64,
+    parallel: int | None = None,
+    cluster_algorithm: str = "hdbscan",
+    min_cluster_size: int = 12,
+    min_repos: int = 1,
+    min_distinct_exprs: int = 1,
+    k_neighbors: int = 20,
+    min_similarity: float = 0.78,
+    resolution: float = 1.5,
+    threads: int = 0,
 ) -> dict[str, Any]:
-    """Mine the pinned corpus described by the manifest into `conn` and export snapshots.
-
-    `conn` must be a freshly initialised database. Canonical invariants and Lean bindings are
-    loaded from `data_dir`; cluster links are left empty for the review step.
-    """
-    settings, entries = load_corpus_manifest(manifest_path)
-    cap = int(settings.get("max_predicates_per_repo", DEFAULT_MAX_PREDICATES_PER_REPO))
-    max_files = int(settings.get("max_files_per_repo", DEFAULT_MAX_FILES))
-    known = _known_repo_metadata(data_dir)
-    sampler: GitHubSampler | None = None
-    clones_dir.mkdir(parents=True, exist_ok=True)
+    """Mine, embed, and/or cluster a corpus into `conn` and export snapshots."""
+    if stage not in ("all", "harvest", "embed", "cluster"):
+        raise ValueError(f"Invalid stage: {stage!r}")
 
     report: dict[str, Any] = {"mined": {}, "skipped": {}, "empty": [], "failed": []}
-    try:
+
+    if stage in ("all", "harvest"):
+        if manifest_path is None or clones_dir is None:
+            raise ValueError("manifest_path and clones_dir are required for harvest stage")
+        settings, entries = load_corpus_manifest(manifest_path)
+        cap = (
+            max_predicates_override
+            if max_predicates_override is not None
+            else int(settings.get("max_predicates_per_repo", DEFAULT_MAX_PREDICATES_PER_REPO))
+        )
+        max_files = int(settings.get("max_files_per_repo", DEFAULT_MAX_FILES))
+        known = _known_repo_metadata(data_dir)
+        clones_dir.mkdir(parents=True, exist_ok=True)
+
+        to_mine: list[CorpusEntry] = []
         for entry in entries:
             if entry.skip:
                 report["skipped"][entry.repo] = entry.skip
-                continue
-            repo_dir = clones_dir / entry.slug
-            if not _ensure_repo_commit(
-                repo_dir, entry.url, entry.commit, clone_missing=clone_missing
-            ):
-                report["failed"].append(entry.repo)
-                continue
-            meta = dict(known.get(entry.repo_id) or {})
-            if not meta:
-                sampler = sampler or GitHubSampler()
-                try:
-                    meta = sampler.fetch_repo_metadata(entry.repo, domain_hint=entry.domain_hint)
-                except (httpx.HTTPError, KeyError, RuntimeError) as exc:
-                    logger.warning("No metadata for %s: %s", entry.repo, exc)
-                    meta = {"repo_id": entry.repo_id, "url": entry.url}
-            meta["repo_id"] = entry.repo_id
-            meta["url"] = entry.url
-            meta["domain_hint"] = entry.domain_hint
-            if not meta.get("license"):
-                meta["license"] = detect_license_from_tree(repo_dir)
+            else:
+                to_mine.append(entry)
 
-            preds = mine_local_repo(
-                repo_dir,
-                repo_id=entry.repo_id,
-                license_spdx=meta.get("license"),
-                exclude=entry.exclude,
-                max_files=max_files,
-            )
-            total = len(preds)
-            preds = stratified_cap(preds, cap)
-            if not preds:
-                report["empty"].append(entry.repo)
-                continue
-            upsert_repo(conn, meta)
-            insert_predicates(conn, preds)
-            report["mined"][entry.repo] = {"found": total, "kept": len(preds)}
-            if not keep_clones:
-                shutil.rmtree(repo_dir, ignore_errors=True)
-    finally:
-        if sampler is not None:
-            sampler.close()
+        # Resolve any missing metadata upfront sequentially only if not cached & not in manifest
+        sampler: GitHubSampler | None = None
+        try:
+            for entry in to_mine:
+                if entry.repo_id not in known and entry.extra.get("license") is None:
+                    sampler = sampler or GitHubSampler()
+                    try:
+                        known[entry.repo_id] = sampler.fetch_repo_metadata(
+                            entry.repo, domain_hint=entry.domain_hint
+                        )
+                    except (httpx.HTTPError, KeyError, RuntimeError) as exc:
+                        logger.warning("No metadata for %s: %s", entry.repo, exc)
+        finally:
+            if sampler is not None:
+                sampler.close()
 
-    for table in ("canonical_invariants", "lean_bindings"):
-        _load_jsonl(conn, table, data_dir / "canonical" / f"{table}.jsonl")
+        t0 = time.monotonic()
+        done_count = 0
+        total_mined_preds = 0
+        if workers <= 1:
+            for entry in to_mine:
+                res = _mine_one_entry(
+                    entry,
+                    clones_dir=clones_dir,
+                    known_meta=known.get(entry.repo_id),
+                    cap=cap,
+                    max_files=max_files,
+                    clone_missing=clone_missing,
+                    keep_clones=keep_clones,
+                    clone_timeout=clone_timeout,
+                )
+                done_count += 1
+                total_mined_preds += _record_mine_result(conn, report, res)
+                if done_count % 25 == 0 or done_count == len(to_mine):
+                    elapsed = time.monotonic() - t0
+                    print(
+                        f"[harvest] {done_count}/{len(to_mine)} repos, "
+                        f"{total_mined_preds} predicates ({elapsed:.1f}s)",
+                        file=sys.stderr,
+                    )
+        else:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(
+                        _mine_one_entry,
+                        entry,
+                        clones_dir=clones_dir,
+                        known_meta=known.get(entry.repo_id),
+                        cap=cap,
+                        max_files=max_files,
+                        clone_missing=clone_missing,
+                        keep_clones=keep_clones,
+                        clone_timeout=clone_timeout,
+                    )
+                    for entry in to_mine
+                ]
+                for fut in concurrent.futures.as_completed(futures):
+                    res = fut.result()
+                    done_count += 1
+                    total_mined_preds += _record_mine_result(conn, report, res)
+                    if done_count % 25 == 0 or done_count == len(to_mine):
+                        elapsed = time.monotonic() - t0
+                        print(
+                            f"[harvest] {done_count}/{len(to_mine)} repos, "
+                            f"{total_mined_preds} predicates ({elapsed:.1f}s)",
+                            file=sys.stderr,
+                        )
 
-    stats = embed_and_cluster_db(conn)
+    _ensure_canonical_loaded(conn, data_dir)
+
+    stats: dict[str, Any] = {}
+    if stage == "all":
+        stats = embed_and_cluster_db(
+            conn,
+            n_components=n_components,
+            embedding_backend=embedding_backend,
+            embedding_model=embedding_model,
+            batch_size=batch_size,
+            parallel=parallel,
+            cluster_algorithm=cluster_algorithm,
+            min_cluster_size=min_cluster_size,
+            min_repos=min_repos,
+            min_distinct_exprs=min_distinct_exprs,
+            k_neighbors=k_neighbors,
+            min_similarity=min_similarity,
+            resolution=resolution,
+            threads=threads,
+        )
+    elif stage == "embed":
+        provider = create_embedding_provider(
+            embedding_backend,
+            n_components=n_components,
+            model_name=embedding_model,
+            threads=threads or None,
+            batch_size=batch_size,
+            parallel=parallel,
+        )
+        stats = embed_db(conn, n_components=n_components, provider=provider)
+    elif stage == "cluster":
+        stats = cluster_predicates(
+            conn,
+            algorithm=cluster_algorithm,
+            min_cluster_size=min_cluster_size,
+            min_repos=min_repos,
+            min_distinct_exprs=min_distinct_exprs,
+            k_neighbors=k_neighbors,
+            min_similarity=min_similarity,
+            resolution=resolution,
+            threads=threads,
+        )
+
     export_snapshots(conn, data_dir=data_dir, embeddings_dir=embeddings_dir)
     total_preds = conn.execute("SELECT COUNT(*) FROM mined_predicates").fetchone()
     total_repos = conn.execute("SELECT COUNT(*) FROM repos").fetchone()
     return {
+        "stage": stage,
         "repos_in_db": int(total_repos[0]) if total_repos else 0,
         "total_predicates": int(total_preds[0]) if total_preds else 0,
         **stats,
@@ -544,31 +752,136 @@ def harvest_from_manifest(
     }
 
 
+def _record_mine_result(
+    conn: duckdb.DuckDBPyConnection,
+    report: dict[str, Any],
+    res: dict[str, Any],
+) -> int:
+    status = res["status"]
+    repo = res["repo"]
+    if status == "failed":
+        report["failed"].append(repo)
+        return 0
+    if status == "empty":
+        report["empty"].append(repo)
+        return 0
+    upsert_repo(conn, res["meta"])
+    insert_predicates(conn, res["preds"])
+    report["mined"][repo] = {"found": res["found"], "kept": res["kept"]}
+    return int(res["kept"])
+
+
 def main(argv: list[str] | None = None) -> int:
-    """`python -m invariant_miner.harvest`: re-mine the pinned corpus from the manifest."""
+    """`python -m invariant_miner.harvest`: discover, mine, embed, and/or cluster a corpus."""
     root = Path(__file__).resolve().parents[3]
-    parser = argparse.ArgumentParser(description="Mine the pinned corpus into data/ snapshots.")
+    parser = argparse.ArgumentParser(description="Discover, mine, embed, and cluster corpus.")
     parser.add_argument("--manifest", default=str(root / "data" / "corpus_manifest.json"))
     parser.add_argument("--data-dir", default=str(root / "data"))
-    parser.add_argument("--clones-dir", required=True, help="Directory holding/receiving clones.")
+    parser.add_argument("--clones-dir", default=None, help="Directory holding/receiving clones.")
     parser.add_argument("--embeddings-dir", default=None)
+    parser.add_argument("--db-out", default=None, help="Optional persistent DuckDB path.")
     parser.add_argument("--no-clone", action="store_true", help="Fail instead of cloning.")
+    parser.add_argument("--no-keep-clones", action="store_true", help="Delete clones after mining.")
+    parser.add_argument("--clone-timeout", type=int, default=150)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--max-predicates-per-repo", type=int, default=None)
+    parser.add_argument("--allow-partial", action="store_true", help="Exit 0 even if some clones fail.")
+    parser.add_argument(
+        "--stage",
+        choices=("all", "harvest", "embed", "cluster"),
+        default="all",
+    )
+    parser.add_argument("--embedding-backend", choices=("lsa", "fastembed"), default="lsa")
+    parser.add_argument("--embedding-model", default=DEFAULT_FASTEMBED_MODEL)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--parallel", type=int, default=None)
+    parser.add_argument("--cluster-algorithm", choices=("hdbscan", "leiden"), default="hdbscan")
+    parser.add_argument("--min-cluster-size", type=int, default=12)
+    parser.add_argument("--min-repos", type=int, default=1)
+    parser.add_argument("--min-distinct-exprs", type=int, default=1)
+    parser.add_argument("--k-neighbors", type=int, default=20)
+    parser.add_argument("--min-similarity", type=float, default=0.78)
+    parser.add_argument("--leiden-resolution", type=float, default=1.5)
+    parser.add_argument("--threads", type=int, default=0)
+    parser.add_argument("--discover-manifest", default=None, help="Write discovered manifest and exit.")
+    parser.add_argument("--baseline-manifest", default=None)
+    parser.add_argument("--target-repos", type=int, default=700)
     args = parser.parse_args(argv)
 
-    conn = init_db(":memory:")
+    if args.discover_manifest:
+        sampler = GitHubSampler()
+        try:
+            payload = discover_permissive_repos(
+                sampler,
+                target_repos=args.target_repos,
+                baseline_manifest=args.baseline_manifest,
+            )
+        finally:
+            sampler.close()
+        out_path = Path(args.discover_manifest)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(
+            json.dumps(
+                {
+                    "status": "discovered",
+                    "manifest": str(out_path),
+                    "repos": len(payload["repos"]),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    data_dir = Path(args.data_dir)
+    embeddings_dir = Path(args.embeddings_dir) if args.embeddings_dir else None
+
+    if args.stage in ("all", "harvest") and not args.clones_dir:
+        parser.error("--clones-dir is required for --stage all or --stage harvest")
+
+    if args.db_out:
+        conn = init_db(args.db_out)
+    elif args.stage in ("embed", "cluster"):
+        conn = rebuild_db(":memory:", data_dir=data_dir, embeddings_dir=embeddings_dir)
+    else:
+        conn = init_db(":memory:")
+
     try:
         report = harvest_from_manifest(
             conn,
             manifest_path=Path(args.manifest),
-            clones_dir=Path(args.clones_dir),
-            data_dir=Path(args.data_dir),
-            embeddings_dir=Path(args.embeddings_dir) if args.embeddings_dir else None,
+            clones_dir=Path(args.clones_dir) if args.clones_dir else None,
+            data_dir=data_dir,
+            embeddings_dir=embeddings_dir,
             clone_missing=not args.no_clone,
+            keep_clones=not args.no_keep_clones,
+            clone_timeout=args.clone_timeout,
+            workers=args.workers,
+            max_predicates_override=args.max_predicates_per_repo,
+            stage=args.stage,
+            embedding_backend=args.embedding_backend,
+            embedding_model=args.embedding_model,
+            batch_size=args.batch_size,
+            parallel=args.parallel,
+            cluster_algorithm=args.cluster_algorithm,
+            min_cluster_size=args.min_cluster_size,
+            min_repos=args.min_repos,
+            min_distinct_exprs=args.min_distinct_exprs,
+            k_neighbors=args.k_neighbors,
+            min_similarity=args.min_similarity,
+            resolution=args.leiden_resolution,
+            threads=args.threads,
         )
     finally:
         conn.close()
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 1 if report["failed"] else 0
+    # Keep stdout compact for huge manifests when reporting stats
+    summary = {k: v for k, v in report.items() if k != "mined"}
+    summary["mined_repo_count"] = len(report["mined"])
+    summary["failed_count"] = len(report["failed"])
+    summary["empty_count"] = len(report["empty"])
+    summary["skipped_count"] = len(report["skipped"])
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 1 if (report["failed"] and not args.allow_partial) else 0
 
 
 if __name__ == "__main__":

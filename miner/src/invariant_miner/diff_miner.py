@@ -8,6 +8,7 @@ reports their whole tree as added.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -117,6 +118,7 @@ def new_guards_between(
 
 def run_git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
     """Run a git subcommand inside `repo_dir`, returning stdout on success or None."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
     try:
         proc = subprocess.run(
             ["git", "-C", str(repo_dir), *args],
@@ -124,6 +126,7 @@ def run_git(repo_dir: str | Path, *args: str, timeout: int = 30) -> str | None:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             check=False,
             timeout=timeout,
         )

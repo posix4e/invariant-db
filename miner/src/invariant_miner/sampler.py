@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import time
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -205,11 +206,18 @@ class GitHubSampler:
         query: str,
         domain_hint: str = "general",
         per_page: int = 10,
+        page: int = 1,
     ) -> list[dict[str, Any]]:
         """Search GitHub repositories with rate-limit handling."""
         data = self._get_json(
             "/search/repositories",
-            params={"q": query, "sort": "stars", "order": "desc", "per_page": per_page},
+            params={
+                "q": query,
+                "sort": "stars",
+                "order": "desc",
+                "per_page": per_page,
+                "page": page,
+            },
         )
         results: list[dict[str, Any]] = []
         for item in data.get("items", []):
@@ -220,10 +228,14 @@ class GitHubSampler:
             results.append(
                 {
                     "repo_id": f"gh:{item['full_name']}",
+                    "full_name": item["full_name"],
                     "url": item["html_url"],
                     "primary_lang": item.get("language"),
                     "license": spdx,
                     "stars": int(item.get("stargazers_count", 0)),
+                    "archived": bool(item.get("archived", False)),
+                    "fork": bool(item.get("fork", False)),
+                    "default_branch": item.get("default_branch"),
                     "domain_hint": domain_hint,
                 }
             )
@@ -364,16 +376,223 @@ class CorpusEntry:
 def load_corpus_manifest(path: str | Path) -> tuple[dict[str, Any], list[CorpusEntry]]:
     """Load `data/corpus_manifest.json` and return (settings, entries)."""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    entries = [
-        CorpusEntry(
-            repo=item["repo"],
-            domain_hint=item.get("domain_hint", "general"),
-            commit=item.get("commit"),
-            exclude=tuple(item.get("exclude", ())),
-            skip=item.get("skip"),
-            note=item.get("note"),
+    entries = []
+    for item in payload.get("repos", []):
+        extra = {
+            k: item[k]
+            for k in ("license", "stars", "primary_lang")
+            if item.get(k) is not None
+        }
+        entries.append(
+            CorpusEntry(
+                repo=item["repo"],
+                domain_hint=item.get("domain_hint", "general"),
+                commit=item.get("commit"),
+                exclude=tuple(item.get("exclude", ())),
+                skip=item.get("skip"),
+                note=item.get("note"),
+                extra=extra,
+            )
         )
-        for item in payload.get("repos", [])
-    ]
     settings = {k: v for k, v in payload.items() if k != "repos"}
     return settings, entries
+
+
+# Stratified search queries across invariant-rich domains and supported languages.
+STRATIFIED_DISCOVERY_QUERIES: tuple[tuple[str, str, int], ...] = (
+    (
+        "ledger",
+        "topic:defi OR topic:smart-contracts language:Solidity stars:>150 archived:false fork:false",
+        60,
+    ),
+    (
+        "ledger",
+        "ledger OR accounting OR billing OR payments language:Go stars:>200 archived:false fork:false",
+        50,
+    ),
+    (
+        "ledger",
+        "ledger OR settlement OR payments language:Rust stars:>150 archived:false fork:false",
+        50,
+    ),
+    (
+        "auth",
+        "oauth OR rbac OR authorization OR jwt language:Go stars:>300 archived:false fork:false",
+        50,
+    ),
+    (
+        "auth",
+        "authentication OR authorization OR rbac language:Python stars:>300 archived:false fork:false",
+        50,
+    ),
+    (
+        "auth",
+        "oauth OR rbac OR authz OR casbin language:TypeScript stars:>300 archived:false fork:false",
+        50,
+    ),
+    (
+        "consensus",
+        "raft OR paxos OR consensus OR distributed-database language:Go stars:>250 archived:false fork:false",
+        50,
+    ),
+    (
+        "consensus",
+        "raft OR consensus OR distributed language:Rust stars:>200 archived:false fork:false",
+        50,
+    ),
+    (
+        "consensus",
+        "distributed consensus OR replication language:C++ stars:>300 archived:false fork:false",
+        40,
+    ),
+    (
+        "storage",
+        "storage-engine OR kv-store OR lsm OR database language:Rust stars:>300 archived:false fork:false",
+        60,
+    ),
+    (
+        "storage",
+        "database OR cache OR sql engine language:Go stars:>400 archived:false fork:false",
+        50,
+    ),
+    (
+        "storage",
+        "sql OR orm OR schema OR migration language:Python stars:>400 archived:false fork:false",
+        50,
+    ),
+    (
+        "storage",
+        "cache OR serialization OR database language:C++ stars:>500 archived:false fork:false",
+        40,
+    ),
+    (
+        "workflow",
+        "workflow OR state-machine OR scheduler OR queue language:Go stars:>300 archived:false fork:false",
+        50,
+    ),
+    (
+        "workflow",
+        "workflow OR state-machine OR orchestra language:TypeScript stars:>300 archived:false fork:false",
+        50,
+    ),
+    (
+        "allocation",
+        "rate-limit OR load-balancer OR inventory OR booking language:Go stars:>200 archived:false fork:false",
+        50,
+    ),
+    (
+        "allocation",
+        "rate-limit OR scheduler OR allocator language:Rust stars:>150 archived:false fork:false",
+        50,
+    ),
+    (
+        "formal",
+        "dafny OR verus OR formal-verification OR kani stars:>40 archived:false fork:false",
+        60,
+    ),
+    (
+        "formal",
+        "property-based-testing OR quickcheck OR proptest OR hypothesis stars:>100 archived:false fork:false",
+        50,
+    ),
+    (
+        "formal",
+        "tla OR lean4 OR mathlib OR smt-solver stars:>60 archived:false fork:false",
+        50,
+    ),
+)
+
+
+def discover_permissive_repos(
+    sampler: GitHubSampler,
+    *,
+    target_repos: int = 700,
+    baseline_manifest: str | Path | None = None,
+    queries: tuple[tuple[str, str, int], ...] = STRATIFIED_DISCOVERY_QUERIES,
+    search_sleep_seconds: float = 2.2,
+    max_per_domain: int = 160,
+) -> dict[str, Any]:
+    """Discover a stratified set of permissive repositories via GitHub search."""
+    repos: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    domain_counts: dict[str, int] = defaultdict(int)
+
+    if baseline_manifest is not None:
+        base_payload = json.loads(Path(baseline_manifest).read_text(encoding="utf-8"))
+        for item in base_payload.get("repos", []):
+            name = item["repo"]
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            repos.append(dict(item))
+            if not item.get("skip"):
+                domain_counts[item.get("domain_hint", "general")] += 1
+
+    for q_idx, (domain_hint, query_str, max_results) in enumerate(queries):
+        if len(repos) >= target_repos:
+            break
+        if domain_counts[domain_hint] >= max_per_domain:
+            continue
+
+        remaining_for_query = min(max_results, max_per_domain - domain_counts[domain_hint])
+        per_page = 100
+        max_pages = 3
+        for page in range(1, max_pages + 1):
+            if remaining_for_query <= 0 or len(repos) >= target_repos:
+                break
+            if q_idx > 0 or page > 1:
+                time.sleep(search_sleep_seconds)
+            try:
+                hits = sampler.search_repos(
+                    query_str,
+                    domain_hint=domain_hint,
+                    per_page=per_page,
+                    page=page,
+                )
+            except (httpx.HTTPError, RuntimeError):
+                break
+            if not hits:
+                break
+
+            added_in_page = 0
+            for item in hits:
+                if item.get("archived") or item.get("fork"):
+                    continue
+                spdx = item.get("license")
+                if not is_permissive_license(spdx):
+                    continue
+                full_name = item.get("full_name") or item["repo_id"].removeprefix("gh:")
+                key = full_name.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                repos.append(
+                    {
+                        "repo": full_name,
+                        "domain_hint": domain_hint,
+                        "license": spdx,
+                        "stars": item.get("stars"),
+                        "primary_lang": item.get("primary_lang"),
+                    }
+                )
+                domain_counts[domain_hint] += 1
+                remaining_for_query -= 1
+                added_in_page += 1
+                if (
+                    len(repos) >= target_repos
+                    or domain_counts[domain_hint] >= max_per_domain
+                    or remaining_for_query <= 0
+                ):
+                    break
+
+            if len(hits) < per_page or added_in_page == 0:
+                break
+
+    return {
+        "version": 2,
+        "description": "Auto-discovered permissive corpus manifest for Stage 1 scaling.",
+        "max_predicates_per_repo": 2000,
+        "max_files_per_repo": 6000,
+        "repos": repos,
+    }
