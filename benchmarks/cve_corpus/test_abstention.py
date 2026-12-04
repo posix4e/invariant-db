@@ -5,8 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
-from abstention import cutoff_for_fp, fit_gate, operating_point, run
+from abstention import cutoff_for_fp, fit_gate, gate_scores, operating_point, run
 
 CARD = "auth.no_privilege_escalation"
 
@@ -89,3 +88,15 @@ def test_run_reports_held_out_points_for_both_arms() -> None:
     assert right_answers("gate") == result["held_out"]["correct@1"]
     assert right_answers("score") < result["held_out"]["correct@1"] / 2
     assert result["shipped_threshold"]["threshold"] == 0.5
+
+
+def test_gate_clips_extreme_logits_without_overflow() -> None:
+    """Extreme feature values must not trigger np.exp overflow warnings or NaN scores."""
+    x_train = np.array([[0.0, 0.0], [1e6, -1e6], [0.0, 1.0], [1e6, 1.0]])
+    y_train = np.array([0.0, 1.0, 0.0, 1.0])
+    with np.errstate(over="raise", invalid="raise"):
+        model = fit_gate(x_train, y_train, epochs=200, lr=5.0)
+        assert model is not None
+        scores = gate_scores(model, np.array([[1e12, 0.0], [-1e12, 0.0]]))
+    assert np.all(np.isfinite(scores))
+    assert np.all((scores >= 0.0) & (scores <= 1.0))

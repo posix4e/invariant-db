@@ -285,6 +285,55 @@ def test_payload_drops_untrusted_links_and_non_permissive_expressions(tmp_path: 
     )
 
 
+def test_evidence_sorts_permissive_snippets_before_stripped_rows(tmp_path: Path) -> None:
+    """Permissive rows with `raw_expression` sort ahead of higher-confidence stripped rows."""
+    conn = init_db(":memory:")
+    try:
+        conn.execute(
+            "INSERT INTO repos (repo_id, url, license) VALUES "
+            "('gpl', 'https://github.com/acme/copyleft', 'GPL-3.0'), "
+            "('mit', 'https://github.com/acme/permissive', 'MIT')"
+        )
+        for i in range(4):
+            conn.execute(
+                "INSERT INTO mined_predicates "
+                "(predicate_id, repo_id, commit_sha, file_path, line_start, source_kind, "
+                "language, raw_expression, normalized_expr) "
+                "VALUES (?, 'gpl', ?, ?, ?, 'runtime_guard', 'Rust', NULL, ?)",
+                [f"gpl-{i}", SHA, f"src/g{i}.rs", i + 1, f"v1 >= v{i + 2}"],
+            )
+        conn.execute(
+            "INSERT INTO mined_predicates "
+            "(predicate_id, repo_id, commit_sha, file_path, line_start, source_kind, "
+            "language, raw_expression, normalized_expr) "
+            "VALUES ('mit-0', 'mit', ?, 'src/m.rs', 1, 'runtime_guard', 'Rust', "
+            "'assert!(bal >= amt)', 'bal >= amt')",
+            [SHA],
+        )
+        conn.execute(
+            "INSERT INTO invariant_clusters "
+            "(cluster_id, algorithm, label, summary, structural_hint, domain_hints, member_count) "
+            "VALUES ('c1', 'hdbscan', 'Cluster', 'summary', 'NonNegative', ['ledger'], 5)"
+        )
+        for i in range(4):
+            conn.execute("INSERT INTO cluster_memberships VALUES ('c1', ?, ?)", [f"gpl-{i}", 0.99 - i * 0.01])
+        conn.execute("INSERT INTO cluster_memberships VALUES ('c1', 'mit-0', 0.50)")
+        conn.execute(
+            "INSERT INTO canonical_invariants "
+            "(invariant_id, name, structural_pattern, domains, summary) "
+            "VALUES ('ledger.test', 'Test', 'NonNegative', ['ledger'], 'summary')"
+        )
+        conn.execute("INSERT INTO invariant_cluster_links VALUES ('ledger.test', 'c1', 'test')")
+
+        payload = build_site_payload(conn, lean_dir=tmp_path, data_dir=tmp_path, fixtures_path=None)
+    finally:
+        conn.close()
+
+    ev = payload["canonical_invariants"][0]["evidence"]
+    assert ev[0]["reproduced"] is True
+    assert ev[0]["expression"] == "assert!(bal >= amt)"
+
+
 def test_lean_stats_count_sorry_outside_comments(tmp_path: Path) -> None:
     lean = tmp_path / "lean"
     (lean / "InvariantDB" / "Domains").mkdir(parents=True)

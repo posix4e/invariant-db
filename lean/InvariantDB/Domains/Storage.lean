@@ -161,16 +161,19 @@ inductive CacheAct where
   | flush (k : Nat)
   | evict (k : Nat)
 
-/-- Executable cache step: `load` reads through, `write` updates the cache only and marks the
-key dirty, `flush` writes a cached value back and marks the key clean, and `evict` is rejected
-for dirty keys. -/
+/-- Executable cache step: `load` reads through on clean keys and rejects dirty ones, `write`
+updates the cache only and marks the key dirty, `flush` writes a cached value back and marks the
+key clean, and `evict` is rejected for dirty keys. -/
 def cacheExec (s : CacheState) (a : CacheAct) : Except String CacheState :=
   match a with
   | .load k =>
-      Except.ok
-        { s with
-          cache := fun k' => if k' = k then s.backing k else s.cache k'
-          dirty := fun k' => if k' = k then false else s.dirty k' }
+      if s.dirty k then
+        Except.error "dirty entry must be flushed before load"
+      else
+        Except.ok
+          { s with
+            cache := fun k' => if k' = k then s.backing k else s.cache k'
+            dirty := fun k' => if k' = k then false else s.dirty k' }
   | .write k v =>
       Except.ok
         { s with
@@ -210,16 +213,18 @@ theorem cache_coherent :
     cases a with
     | load k₀ =>
         dsimp [cacheSystem, cacheExec] at hstep
-        injection hstep with hEq
-        subst hEq
-        dsimp only at hclean' hc ⊢
-        split at hc
-        · next heq =>
-            rw [heq]
-            exact hc
-        · next hne =>
-            simp only [hne, ↓reduceIte] at hclean'
-            exact hinv k v hclean' hc
+        split at hstep
+        · cases hstep
+        · injection hstep with hEq
+          subst hEq
+          dsimp only at hclean' hc ⊢
+          split at hc
+          · next heq =>
+              rw [heq]
+              exact hc
+          · next hne =>
+              simp only [hne, ↓reduceIte] at hclean'
+              exact hinv k v hclean' hc
     | write k₀ v₀ =>
         dsimp [cacheSystem, cacheExec] at hstep
         injection hstep with hEq

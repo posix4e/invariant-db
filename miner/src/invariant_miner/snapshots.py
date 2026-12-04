@@ -63,6 +63,11 @@ EMBEDDING_EXPORTS: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
 )
 
 
+def quote_sql_str(value: str | Path) -> str:
+    """Quote a path or string literal for DuckDB SQL statements."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 def _json_default(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
@@ -120,10 +125,9 @@ def export_snapshots(
         order_by = ", ".join(TABLE_PRIMARY_KEYS[table])
         col_list = ", ".join(cols)
         out_path = mined_dir / f"{table}.parquet"
-        escaped = str(out_path).replace("'", "''")
         conn.execute(
             f"COPY (SELECT {col_list} FROM {table} ORDER BY {order_by}) "
-            f"TO '{escaped}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+            f"TO {quote_sql_str(out_path)} (FORMAT PARQUET, COMPRESSION ZSTD)"
         )
         outputs[table] = out_path
 
@@ -134,10 +138,9 @@ def export_snapshots(
             pk = TABLE_PRIMARY_KEYS[table][0]
             col_list = ", ".join(cols)
             out_path = emb_base / filename
-            escaped = str(out_path).replace("'", "''")
             conn.execute(
                 f"COPY (SELECT {col_list} FROM {table} WHERE {where_clause} ORDER BY {pk}) "
-                f"TO '{escaped}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+                f"TO {quote_sql_str(out_path)} (FORMAT PARQUET, COMPRESSION ZSTD)"
             )
             outputs[f"{table}_embeddings"] = out_path
 
@@ -162,12 +165,12 @@ def _load_jsonl(conn: duckdb.DuckDBPyConnection, table: str, path: Path) -> int:
 def _load_parquet(conn: duckdb.DuckDBPyConnection, table: str, path: Path) -> int:
     if not path.is_file():
         return 0
-    escaped = str(path).replace("'", "''")
-    cols_row = conn.execute(f"DESCRIBE SELECT * FROM read_parquet('{escaped}')").fetchall()
+    quoted = quote_sql_str(path)
+    cols_row = conn.execute(f"DESCRIBE SELECT * FROM read_parquet({quoted})").fetchall()
     cols = [r[0] for r in cols_row]
     col_list = ", ".join(cols)
     conn.execute(
-        f"INSERT INTO {table} ({col_list}) SELECT {col_list} FROM read_parquet('{escaped}')"
+        f"INSERT INTO {table} ({col_list}) SELECT {col_list} FROM read_parquet({quoted})"
     )
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
     return int(count[0]) if count else 0
@@ -182,38 +185,35 @@ def _hydrate_table_embeddings(
     if table == "mined_predicates":
         mp_path = embeddings_dir / "mined_predicate_embeddings.parquet"
         if mp_path.is_file():
-            escaped = str(mp_path).replace("'", "''")
             conn.execute(
                 f"""
                 UPDATE mined_predicates AS mp
                 SET embedding_model = src.embedding_model,
                     embedding = src.embedding
-                FROM read_parquet('{escaped}') AS src
+                FROM read_parquet({quote_sql_str(mp_path)}) AS src
                 WHERE mp.predicate_id = src.predicate_id
                 """
             )
     elif table == "invariant_clusters":
         ic_path = embeddings_dir / "invariant_cluster_centroids.parquet"
         if ic_path.is_file():
-            escaped = str(ic_path).replace("'", "''")
             conn.execute(
                 f"""
                 UPDATE invariant_clusters AS ic
                 SET centroid = src.centroid
-                FROM read_parquet('{escaped}') AS src
+                FROM read_parquet({quote_sql_str(ic_path)}) AS src
                 WHERE ic.cluster_id = src.cluster_id
                 """
             )
     elif table == "canonical_invariants":
         ci_path = embeddings_dir / "canonical_invariant_embeddings.parquet"
         if ci_path.is_file():
-            escaped = str(ci_path).replace("'", "''")
             conn.execute(
                 f"""
                 UPDATE canonical_invariants AS ci
                 SET embedding_model = src.embedding_model,
                     embedding = src.embedding
-                FROM read_parquet('{escaped}') AS src
+                FROM read_parquet({quote_sql_str(ci_path)}) AS src
                 WHERE ci.invariant_id = src.invariant_id
                 """
             )

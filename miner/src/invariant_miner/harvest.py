@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -18,62 +17,28 @@ import httpx
 import numpy as np
 
 from invariant_miner.clustering import cluster_predicates, link_clusters_to_canonical
-from invariant_miner.db import init_db
-from invariant_miner.diff_miner import mine_git_repo_bugfix_diffs
+from invariant_miner.db import init_db, stage_update
+from invariant_miner.diff_miner import mine_git_repo_bugfix_diffs, run_git
 from invariant_miner.embeddings import (
     LocalLSAEmbeddingProvider,
     upsert_predicate_embeddings,
 )
 from invariant_miner.extractors import EXT_LANGUAGE, extract_predicates_from_text, is_excluded_path
+from invariant_miner.extractors.filters import GENERATED_SUFFIXES, SKIP_DIRS
 from invariant_miner.models import MinedPredicate
 from invariant_miner.normalizer import build_invariant_card, build_predicate_card, enrich_predicate
 from invariant_miner.sampler import (
-    STRATIFIED_SEED_TARGETS,
     GitHubSampler,
-    RepoTarget,
     detect_license_from_tree,
     is_permissive_license,
     load_corpus_manifest,
     upsert_repo,
 )
-from invariant_miner.snapshots import _load_jsonl, export_snapshots, load_snapshots
+from invariant_miner.snapshots import _load_jsonl, export_snapshots, quote_sql_str
 
 logger = logging.getLogger(__name__)
 
-SKIP_DIRS = frozenset(
-    {
-        ".git",
-        ".lake",
-        ".venv",
-        "node_modules",
-        "target",
-        "dist",
-        "build",
-        "out",
-        "vendor",
-        "third_party",
-        "third-party",
-        "thirdparty",
-        "external",
-        "deps",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        "generated",
-        "gen",
-    }
-)
-_GENERATED_SUFFIXES = (
-    ".min.js",
-    ".pb.go",
-    ".pb.cc",
-    ".pb.h",
-    ".d.ts",
-    "_generated.go",
-    "_gen.go",
-    ".g.dart",
-    ".bundle.js",
-)
+_GENERATED_SUFFIXES = GENERATED_SUFFIXES
 # One assertion can be worded many ways; prefer the most informative source when the same
 # normalized predicate is found more than once in a repository.
 _KIND_PRIORITY = {
@@ -90,16 +55,8 @@ CLONE_DEPTH = 60
 
 
 def _git_head_sha(repo_dir: Path) -> str | None:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    if proc.returncode == 0:
-        return proc.stdout.strip()
-    return None
+    out = run_git(repo_dir, "rev-parse", "HEAD", timeout=10)
+    return out.strip() if out is not None else None
 
 
 def clone_repo(
@@ -110,22 +67,13 @@ def clone_repo(
         shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True, exist_ok=True)
 
-    def run(*args: str) -> bool:
-        try:
-            proc = subprocess.run(
-                ["git", "-C", str(dest), *args],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return False
-        return proc.returncode == 0
-
-    ok = run("init", "-q", ".") and run("remote", "add", "origin", f"{url}.git")
-    ok = ok and run("fetch", "-q", f"--depth={depth}", "origin", commit or "HEAD")
-    ok = ok and run("checkout", "-q", commit or "FETCH_HEAD")
+    ok = (
+        run_git(dest, "init", "-q", ".", timeout=timeout) is not None
+        and run_git(dest, "remote", "add", "origin", f"{url}.git", timeout=timeout) is not None
+        and run_git(dest, "fetch", "-q", f"--depth={depth}", "origin", commit or "HEAD", timeout=timeout)
+        is not None
+        and run_git(dest, "checkout", "-q", commit or "FETCH_HEAD", timeout=timeout) is not None
+    )
     if not ok:
         shutil.rmtree(dest, ignore_errors=True)
     return ok
@@ -152,24 +100,15 @@ def _ensure_repo_commit(
         logger.warning("Existing clone %s is at %s, expected %s", repo_dir, head, commit)
         return False
 
-    def run(*args: str) -> bool:
-        try:
-            proc = subprocess.run(
-                ["git", "-C", str(repo_dir), *args],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return False
-        return proc.returncode == 0
-
-    if run("checkout", "-q", commit) and _git_head_sha(repo_dir) == commit:
+    if (
+        run_git(repo_dir, "checkout", "-q", commit, timeout=timeout) is not None
+        and _git_head_sha(repo_dir) == commit
+    ):
         return True
     if (
-        run("fetch", "-q", f"--depth={depth}", "origin", commit)
-        and run("checkout", "-q", commit)
+        run_git(repo_dir, "fetch", "-q", f"--depth={depth}", "origin", commit, timeout=timeout)
+        is not None
+        and run_git(repo_dir, "checkout", "-q", commit, timeout=timeout) is not None
         and _git_head_sha(repo_dir) == commit
     ):
         return True
@@ -399,10 +338,6 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
             """
         ).fetchall()
         if canon_rows:
-            conn.execute(
-                "CREATE TEMP TABLE IF NOT EXISTS _tmp_ci_emb (id VARCHAR, model VARCHAR, vec FLOAT[])"
-            )
-            conn.execute("DELETE FROM _tmp_ci_emb")
             ci_vals = []
             for row in canon_rows:
                 card = build_invariant_card(
@@ -415,15 +350,18 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
                     inductive_helpers=row[7] or [],
                 )
                 ci_vals.append((row[0], provider.model_name, provider.embed_query(card)))
-            conn.executemany("INSERT INTO _tmp_ci_emb VALUES (?, ?, ?)", ci_vals)
-            conn.execute(
-                """
-                UPDATE canonical_invariants AS ci
-                SET embedding_model = t.model,
-                    embedding = t.vec
-                FROM _tmp_ci_emb AS t
-                WHERE ci.invariant_id = t.id
-                """
+            stage_update(
+                conn,
+                temp_table="_tmp_ci_emb",
+                columns_ddl="id VARCHAR, model VARCHAR, vec FLOAT[]",
+                rows=ci_vals,
+                update_sql="""
+                    UPDATE canonical_invariants AS ci
+                    SET embedding_model = t.model,
+                        embedding = t.vec
+                    FROM _tmp_ci_emb AS t
+                    WHERE ci.invariant_id = t.id
+                """,
             )
             embedded_canonicals = len(ci_vals)
 
@@ -435,8 +373,6 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
                 if predicate_id in index:
                     members[cluster_id].append(index[predicate_id])
             mat = np.asarray(vectors, dtype=np.float32)
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _tmp_centroid (id VARCHAR, vec FLOAT[])")
-            conn.execute("DELETE FROM _tmp_centroid")
             rows = []
             for cluster_id in sorted(members):
                 centroid = mat[members[cluster_id]].mean(axis=0)
@@ -444,14 +380,17 @@ def embed_db(conn: duckdb.DuckDBPyConnection, *, n_components: int = 128) -> dic
                 if norm > 0:
                     centroid = centroid / norm
                 rows.append((cluster_id, centroid.astype(np.float32).tolist()))
-            conn.executemany("INSERT INTO _tmp_centroid VALUES (?, ?)", rows)
-            conn.execute(
-                """
-                UPDATE invariant_clusters AS ic
-                SET centroid = t.vec
-                FROM _tmp_centroid AS t
-                WHERE ic.cluster_id = t.id
-                """
+            stage_update(
+                conn,
+                temp_table="_tmp_centroid",
+                columns_ddl="id VARCHAR, vec FLOAT[]",
+                rows=rows,
+                update_sql="""
+                    UPDATE invariant_clusters AS ic
+                    SET centroid = t.vec
+                    FROM _tmp_centroid AS t
+                    WHERE ic.cluster_id = t.id
+                """,
             )
             centroids = len(rows)
 
@@ -500,12 +439,11 @@ def _known_repo_metadata(data_dir: Path) -> dict[str, dict[str, Any]]:
     path = data_dir / "mined" / "repos.parquet"
     if not path.is_file():
         return {}
-    escaped = str(path).replace("'", "''")
     con = duckdb.connect(":memory:")
     try:
         rows = con.execute(
             f"SELECT repo_id, url, primary_lang, license, stars, domain_hint "
-            f"FROM read_parquet('{escaped}')"
+            f"FROM read_parquet({quote_sql_str(path)})"
         ).fetchall()
     finally:
         con.close()
@@ -603,87 +541,6 @@ def harvest_from_manifest(
         "total_predicates": int(total_preds[0]) if total_preds else 0,
         **stats,
         **report,
-    }
-
-
-def run_harvest(
-    conn: duckdb.DuckDBPyConnection,
-    *,
-    work_dir: Path,
-    data_dir: Path,
-    embeddings_dir: Path | None = None,
-    targets: tuple[RepoTarget, ...] = STRATIFIED_SEED_TARGETS,
-    search_queries: tuple[tuple[str, str], ...] = (),
-    max_search_per_query: int = 5,
-    max_predicates_per_repo: int = DEFAULT_MAX_PREDICATES_PER_REPO,
-) -> dict[str, Any]:
-    """Exploratory harvest of seed targets and search results at their current HEAD.
-
-    Reproducible data releases use `harvest_from_manifest` instead; this entry point is for
-    discovering new repositories to add to the manifest.
-    """
-    load_snapshots(conn, data_dir=data_dir)
-    sampler = GitHubSampler()
-    work_dir.mkdir(parents=True, exist_ok=True)
-
-    repo_records: dict[str, dict[str, Any]] = {}
-    try:
-        for tgt in targets:
-            try:
-                meta = sampler.fetch_repo_metadata(
-                    tgt.full_name,
-                    domain_hint=tgt.domain_hint,
-                    fallback_lang=tgt.primary_lang,
-                )
-                repo_records[meta["repo_id"]] = meta
-            except (httpx.HTTPError, KeyError, RuntimeError) as exc:
-                logger.warning("Skipping %s: %s", tgt.full_name, exc)
-
-        for q, dom in search_queries:
-            try:
-                found = sampler.search_repos(q, domain_hint=dom, per_page=max_search_per_query)
-                for meta in found:
-                    repo_records.setdefault(meta["repo_id"], meta)
-            except (httpx.HTTPError, KeyError, RuntimeError) as exc:
-                logger.warning("Search failed for %r: %s", q, exc)
-    finally:
-        sampler.close()
-
-    mined_repos = 0
-    empty: list[str] = []
-    failed: list[str] = []
-    for repo_id, meta in repo_records.items():
-        slug = repo_id.replace("gh:", "").replace("/", "__")
-        repo_dir = work_dir / slug
-        if not clone_repo(meta["url"], repo_dir):
-            failed.append(repo_id)
-            continue
-        if not meta.get("license"):
-            meta["license"] = detect_license_from_tree(repo_dir)
-        preds = stratified_cap(
-            mine_local_repo(repo_dir, repo_id=repo_id, license_spdx=meta.get("license")),
-            max_predicates_per_repo,
-        )
-        shutil.rmtree(repo_dir, ignore_errors=True)
-        if not preds:
-            empty.append(repo_id)
-            continue
-        upsert_repo(conn, meta)
-        insert_predicates(conn, preds)
-        mined_repos += 1
-
-    stats = embed_and_cluster_db(conn)
-    export_snapshots(conn, data_dir=data_dir, embeddings_dir=embeddings_dir)
-
-    total_preds = conn.execute("SELECT COUNT(*) FROM mined_predicates").fetchone()
-    total_repos = conn.execute("SELECT COUNT(*) FROM repos").fetchone()
-    return {
-        "repos_in_db": int(total_repos[0]) if total_repos else 0,
-        "repos_mined": mined_repos,
-        "repos_empty": empty,
-        "repos_failed": failed,
-        "total_predicates": int(total_preds[0]) if total_preds else 0,
-        **stats,
     }
 
 

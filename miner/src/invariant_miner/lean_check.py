@@ -373,19 +373,42 @@ def _block_comment_starts(lines: list[str]) -> list[bool]:
     """For each line, whether it begins inside a `/- ... -/` block comment or docstring."""
     inside: list[bool] = []
     depth = 0
+    in_string = False
     for line in lines:
         inside.append(depth > 0)
         idx = 0
-        while idx < len(line) - 1:
-            pair = line[idx : idx + 2]
-            if pair == "/-":
-                depth += 1
-                idx += 2
-            elif pair == "-/" and depth > 0:
-                depth -= 1
-                idx += 2
+        n = len(line)
+        while idx < n:
+            if depth > 0:
+                pair = line[idx : idx + 2]
+                if pair == "/-":
+                    depth += 1
+                    idx += 2
+                elif pair == "-/":
+                    depth -= 1
+                    idx += 2
+                else:
+                    idx += 1
+            elif in_string:
+                if line[idx] == "\\":
+                    idx += 2
+                elif line[idx] == '"':
+                    in_string = False
+                    idx += 1
+                else:
+                    idx += 1
             else:
-                idx += 1
+                pair = line[idx : idx + 2]
+                if pair == "--":
+                    break
+                if pair == "/-":
+                    depth += 1
+                    idx += 2
+                elif line[idx] == '"':
+                    in_string = True
+                    idx += 1
+                else:
+                    idx += 1
     return inside
 
 

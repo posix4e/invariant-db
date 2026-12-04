@@ -404,5 +404,22 @@ def test_hybrid_query_and_vss_materialization(tmp_path: Path) -> None:
         vss_info = materialize_vss_table(conn, "canonical_invariants", dim=3, create_hnsw=False)
         assert vss_info["dim"] == 3
         assert vss_info["row_count"] >= 10
+
+        for bad_ident in ("", "123bad", "bad-name", "foo; DROP TABLE repos"):
+            with pytest.raises(ValueError, match="Invalid SQL identifier"):
+                materialize_vss_table(
+                    conn, "canonical_invariants", dim=3, target_table=bad_ident, create_hnsw=False
+                )
+        for bad_dim in (True, False, "3"):
+            with pytest.raises(TypeError):
+                materialize_vss_table(
+                    conn,
+                    "canonical_invariants",
+                    dim=bad_dim,  # type: ignore[arg-type]
+                    create_hnsw=False,
+                )
+        for non_pos in (0, -2):
+            with pytest.raises(ValueError):
+                materialize_vss_table(conn, "canonical_invariants", dim=non_pos, create_hnsw=False)
     finally:
         conn.close()

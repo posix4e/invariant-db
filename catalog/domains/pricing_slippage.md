@@ -1,6 +1,6 @@
-# Domain: Pricing Slippage (`pricing_slippage`)
+# Domain: Pricing, Slippage & Rollouts (`pricing_slippage`)
 
-- **Primary Lean 4 Module**: `InvariantDB.Domains`
+- **Primary Lean 4 Module**: `InvariantDB.Domains.Discovered`
 - **Canonical Invariants**: 1
 
 ## Slippage Min-Output & Feature Rollout Bounds (`discovered.slippage_and_rollout_bounds`)

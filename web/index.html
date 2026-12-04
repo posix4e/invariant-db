@@ -99,7 +99,7 @@
         <div class="kpi-card">
           <div class="kpi-value" id="kpi-fixtures">—</div>
           <div class="kpi-label">Benchmark fixtures</div>
-          <div class="kpi-sub"><a href="#benchmark">Results by split</a></div>
+          <div class="kpi-sub"><a href="#benchmark" id="kpi-fixtures-sub">Results by split</a></div>
         </div>
       </div>
     </section>
@@ -319,8 +319,10 @@
           <h3>Before reading the numbers</h3>
           <ul class="bullet-list">
             <li>
-              All fixtures were written with the catalog cards in view. None is blind-labelled,
-              and the sets are small, so the intervals are wide.
+              Positive fixtures and short negatives were written with the catalog cards in view,
+              <code>negative_long</code> uses model-written files on unrelated topics, and the sets
+              are small, so the intervals are wide. An independent Method-2 blind evaluation over
+              GitHub security-advisory fix commits lives in <code>benchmarks/cve_corpus/</code>.
             </li>
             <li>
               The <strong>lexical</strong> split shares vocabulary with the cards, so it shows
@@ -328,8 +330,11 @@
               avoids that vocabulary and is the one to read.
             </li>
             <li>
-              The ranker is lexical. The vector row is an experiment fitted on the cards
-              themselves and is not available from the CLI or the MCP server.
+              The ranker is lexical with query-length normalization (scaling BM25 evidence by query
+              size so long files do not inflate confidence) and tier-specific confidence thresholds
+              (<code>0.5</code> canonical, <code>0.59</code> for Tier 2 clusters). The vector row is
+              an experiment fitted on the cards themselves and is not available from the CLI or the
+              MCP server.
             </li>
           </ul>
         </div>

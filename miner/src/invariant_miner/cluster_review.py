@@ -17,6 +17,7 @@ from typing import Any
 
 import duckdb
 
+from invariant_miner.db import stage_update
 from invariant_miner.exporter import PATTERN_METADATA
 
 NOISE_HINT = "Noise"
@@ -227,19 +228,6 @@ def apply_cluster_labels(
     conn.execute("DELETE FROM cluster_memberships")
     conn.execute("DELETE FROM invariant_cluster_links")
 
-    conn.execute(
-        """
-        CREATE TEMP TABLE IF NOT EXISTS _tmp_cluster_labels (
-            cluster_id VARCHAR PRIMARY KEY,
-            label VARCHAR,
-            summary VARCHAR,
-            structural_hint VARCHAR,
-            domain_hints VARCHAR[]
-        )
-        """
-    )
-    conn.execute("DELETE FROM _tmp_cluster_labels")
-
     stage_rows: list[tuple[str, str, str, str, list[str]]] = []
     noise_tagged = 0
     linked = 0
@@ -268,13 +256,15 @@ def apply_cluster_labels(
 
         stage_rows.append((cid, label, summary, hint, domains))
 
-    if stage_rows:
-        conn.executemany(
-            "INSERT INTO _tmp_cluster_labels VALUES (?, ?, ?, ?, ?)",
-            stage_rows,
-        )
-        conn.execute(
-            """
+    stage_update(
+        conn,
+        temp_table="_tmp_cluster_labels",
+        columns_ddl=(
+            "cluster_id VARCHAR PRIMARY KEY, label VARCHAR, summary VARCHAR, "
+            "structural_hint VARCHAR, domain_hints VARCHAR[]"
+        ),
+        rows=stage_rows,
+        update_sql="""
             UPDATE invariant_clusters AS ic
             SET label = t.label,
                 summary = t.summary,
@@ -282,8 +272,8 @@ def apply_cluster_labels(
                 domain_hints = t.domain_hints
             FROM _tmp_cluster_labels AS t
             WHERE ic.cluster_id = t.cluster_id
-            """
-        )
+        """,
+    )
 
     if memberships_backup:
         conn.executemany(

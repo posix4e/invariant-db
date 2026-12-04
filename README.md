@@ -22,7 +22,7 @@ This README does not quote corpus sizes or benchmark scores. Those numbers chang
    - **Git is the source of truth.** Every non-embedding table is versioned as text or Parquet under `data/` (curated JSONL for Tier 1, Parquet for the mined tables), and the DuckDB database is rebuilt from `db/schema.sql` plus `data/`. Binary `.duckdb` files and float embeddings are not committed.
 2. **A mining and clustering pipeline (`miner/`)**
    - The corpus is a curated list of public repositories, each pinned to a commit, in `data/corpus_manifest.json`. It is a hand-picked list chosen to cover the target domains, not a statistical sample of GitHub.
-   - Extractors exist for Rust, Solidity, Python, TypeScript and JavaScript, Go, Java, C and C++, Zig, SQL, TLA+, Dafny, Lean and Certora CVL (see `EXT_LANGUAGE` in `miner/src/invariant_miner/extractors.py`). Having an extractor does not mean the corpus holds a useful number of rows for that language: the measured counts are in [`catalog/README.md`](catalog/README.md), and `python -m invariant_miner.quality --data-dir data` prints the rows per language.
+   - Extractors exist for Rust, Solidity, Python, TypeScript and JavaScript, Go, Java, C and C++, Zig, SQL, TLA+, Dafny, Lean and Certora CVL (see `EXT_LANGUAGE` in `miner/src/invariant_miner/extractors/`). Having an extractor does not mean the corpus holds a useful number of rows for that language: the measured counts are in [`catalog/README.md`](catalog/README.md), and `python -m invariant_miner.quality --data-dir data` prints the rows per language.
    - Unit-test code, vendored and generated files, trivial null/type guards and duplicates within a repository are filtered out; assertions inside property-based tests are kept. [`ARCHITECTURE.md`](ARCHITECTURE.md) (ADR-6) lists exactly what is and is not filtered.
    - Every row records the `commit_sha` it was mined at, so it has a permanent GitHub permalink. For repositories whose license is not on the permissive allow-list, no source text is stored (ADR-7).
    - Predicates are embedded locally (TF-IDF + truncated SVD), clustered with HDBSCAN and given a rule-based label. Curated labels, the noise quarantine and the links from clusters to Tier 1 entries are applied from the reviewed label file `data/curation/cluster_labels.json`, which records a rationale for every link.
@@ -37,7 +37,7 @@ This README does not quote corpus sizes or benchmark scores. Those numbers chang
 
 ### How retrieval works
 
-`invariant-db query-by-code` is a lexical ranker. It extracts identifier and type tokens from the snippet you give it and scores the catalog cards with a BM25 implementation written in Python (`invariant_miner.query`). It does not use DuckDB's full-text-search extension, and neither the CLI nor the MCP server performs dense or embedding retrieval: they cannot embed a query. Vector similarity is available only through the Python API (`hybrid_query(query_embedding=...)`) and plain SQL ([`db/queries.sql`](db/queries.sql), queries 3 and 4), and only on a database whose embeddings were hydrated from a release.
+`invariant-db query-by-code` is a lexical ranker. It extracts identifier and type tokens from the snippet you give it and scores the catalog cards with a BM25 implementation written in Python (`invariant_miner.query`), scaling BM25 evidence by query size (`_length_scale`, `QUERY_SIZE_REFERENCE = 8.0`) so longer files do not inflate confidence. Canonical hits count as confident at `0.5` (`CONFIDENCE_THRESHOLD`) and Tier 2 empirical clusters at `0.59` (`CLUSTER_CONFIDENCE_THRESHOLD`). It does not use DuckDB's full-text-search extension, and neither the CLI nor the MCP server performs dense or embedding retrieval: they cannot embed a query. Vector similarity is available only through the Python API (`hybrid_query(query_embedding=...)`) and plain SQL ([`db/queries.sql`](db/queries.sql), queries 3 and 4), and only on a database whose embeddings were hydrated from a release.
 
 ---
 
@@ -45,7 +45,7 @@ This README does not quote corpus sizes or benchmark scores. Those numbers chang
 
 ```text
 invariant-db/
-├── README.md, ARCHITECTURE.md, LICENSE, .gitignore
+├── README.md, ARCHITECTURE.md, LICENSE, .gitignore, ruff.toml
 ├── .github/workflows/        CI: validation, Lean build and cross-check, gated Pages deploy,
 │                             release build (helper scripts in scripts/)
 ├── db/
@@ -57,7 +57,7 @@ invariant-db/
 │   ├── canonical/            Tier 1 as JSONL: invariants, cluster links, Lean bindings
 │   └── mined/                Tier 2 as Parquet: repos, predicates, clusters, memberships
 ├── miner/                    Python package `invariant-miner` (installs the `invariant-db` CLI)
-│   ├── pyproject.toml        dependencies and tool configuration
+│   ├── pyproject.toml        dependencies and pytest configuration
 │   ├── constraints.txt       exact versions used by CI and release builds
 │   ├── src/invariant_miner/  see the table below
 │   └── tests/                pytest suite
@@ -67,7 +67,8 @@ invariant-db/
 │       ├── Core/             transition systems and structural patterns
 │       └── Domains/          per-domain specification bundles and worked examples
 ├── catalog/                  generated Markdown catalog; do not edit by hand
-├── benchmarks/               retrieval benchmark: fixtures, evaluation script, RESULTS.md
+├── benchmarks/               retrieval benchmark: fixtures, eval_recall.py, RESULTS.md,
+│                             and cve_corpus/ (Method-2 CVE blind evaluation)
 ├── skills/invariant-db/      Agent Skill
 └── web/                      static site sources
 ```
@@ -108,10 +109,11 @@ invariant-db rebuild-db invariant.duckdb
 The checks CI runs:
 
 ```bash
-ruff check miner benchmarks
+ruff check miner benchmarks .github/workflows/scripts
 python -m invariant_miner.quality --data-dir data --check
 invariant-db export-catalog --check
 pytest miner
+pytest benchmarks/cve_corpus
 ```
 
 ### Lean library
@@ -139,7 +141,7 @@ CI also requires every canonical invariant to have at least one binding of kind 
 
 A plain `git clone` is complete for everything except vectors: it rebuilds the full catalog with no embeddings. Releases add a prebuilt DuckDB file and the embedding Parquet files, which `invariant-db --embeddings-dir <dir> ...` uses to hydrate the `FLOAT[]` columns.
 
-**`v0.1.0` is not the current data.** That release was tagged after the first mining run, before the Lean bindings of milestone M3 and before the cluster curation, so its catalog, cluster labels, links and noise quarantine differ from `main`, and some of its canonical embeddings belong to entries that no longer exist. Do not treat it as a snapshot of this repository.
+**`v0.1.0` is not the current data.** That release was tagged after the first mining run, before the Lean bindings of milestone M3 and before the cluster curation, so its catalog, cluster labels, links and noise quarantine differ from `main`, and some of its canonical embeddings belong to entries that no longer exist. Do not treat it as a snapshot of this repository; the current `invariant-miner` package version is `0.3.0` (target release `v0.3.0`).
 
 Releases are built only by the [`release.yml`](.github/workflows/release.yml) workflow, from the tagged commit: it rebuilds the database from `data/`, recomputes the embeddings, and attaches the files with their SHA-256 sums. A new release has to be cut with that workflow before the release assets match `main` again; until then, rebuild from `data/`.
 

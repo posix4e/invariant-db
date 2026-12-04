@@ -14,6 +14,8 @@ from typing import Any
 import duckdb
 import httpx
 
+from invariant_miner._version import __version__
+
 PERMISSIVE_LICENSES = frozenset(
     {
         "MIT",
@@ -136,7 +138,7 @@ class GitHubSampler:
         self.token = token if token is not None else resolve_github_token()
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "invariant-db-miner/0.1",
+            "User-Agent": f"invariant-db-miner/{__version__}",
         }
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"

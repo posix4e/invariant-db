@@ -15,7 +15,7 @@ lean/InvariantDB/Generated/
 *.duckdb.tmp
 
 # Local CVE working archive: holds verbatim diffs from repositories of every licence.
-# Never commit or publish it (see cve_corpus/archive_patches.py).
+# Never commit or publish it (see benchmarks/cve_corpus/archive_patches.py).
 /cve/
 
 # Python

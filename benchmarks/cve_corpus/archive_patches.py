@@ -36,13 +36,13 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "miner" / "src"))
+sys.path.insert(0, str(HERE.parents[1] / "miner" / "src"))
 sys.path.insert(0, str(HERE))
-
-from invariant_miner.sampler import is_permissive_license
 
 from collect_advisories import existing_or_legacy, resolve_token
 from paths import is_source, language_ext
+
+from invariant_miner.sampler import is_permissive_license
 
 API = "https://api.github.com"
 MAX_ATTEMPTS = 8

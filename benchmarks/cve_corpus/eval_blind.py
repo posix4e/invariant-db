@@ -19,10 +19,10 @@ How a fixture is built:
 What the label can and cannot say: a CWE names the class of the bug, not the invariant the
 code needed, and "uncovered" means "no mapped CWE", not "no card could apply". Recall here is
 a floor on usefulness and the false-positive rate a ceiling on harm; both are reported next
-to baselines and broken down by query length, because the ranker's confidence score grows
-with the amount of text in the query.
+to baselines and broken down by query length, so we can check that length normalisation
+keeps false positives flat across sizes and see how recall changes with context length.
 
-Run: `python cve_corpus/eval_blind.py --limit 300`
+Run: `python benchmarks/cve_corpus/eval_blind.py --limit 300`
 """
 
 from __future__ import annotations
@@ -39,15 +39,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parent
+REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(REPO_ROOT / "miner" / "src"))
 sys.path.insert(0, str(HERE))
 
-from invariant_miner.query import CONFIDENCE_THRESHOLD, suggest_invariants
-from invariant_miner.snapshots import rebuild_db
-
 from collect_advisories import CWE_TO_CARD, existing_or_legacy
 from paths import is_query_source
+
+from invariant_miner.query import CONFIDENCE_THRESHOLD, suggest_invariants
+from invariant_miner.snapshots import rebuild_db
 
 METHOD_VERSION = 2
 MAX_HUNKS = 4
@@ -63,7 +63,7 @@ LENGTH_BUCKETS = (
 )
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 _DIFF_HEADER_RE = re.compile(r"^(diff --git .*)$", re.MULTILINE)
-_HEADER_PATH_RE = re.compile(r"^diff --git a/.* b/(.*)$")
+_HEADER_PATH_RE = re.compile(r"^diff --git (?:a/(.+) b/\1|a/.*? b/(.+))$")
 
 
 @dataclass(frozen=True)
@@ -88,8 +88,13 @@ def _blocks(patch: str) -> list[tuple[str, str]]:
     # parts alternates: [prelude, header, body, header, body, ...]
     for i in range(1, len(parts), 2):
         header, body = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
-        m = _HEADER_PATH_RE.match(header) or re.search(r"^\+\+\+ b/(.*)$", body, re.MULTILINE)
-        out.append((m.group(1).strip() if m else "", body))
+        m = _HEADER_PATH_RE.match(header)
+        if m and m.group(1) is not None:
+            path = m.group(1)
+        else:
+            plus = re.search(r"^\+\+\+ b/(.*)$", body, re.MULTILINE)
+            path = plus.group(1) if plus else (m.group(2) if m else "")
+        out.append((path.strip(), body))
     return out
 
 
@@ -157,58 +162,66 @@ def _advisory_groups(links: dict[tuple[str, str], list[tuple[str, str, str]]]) -
 def build_fixtures(db_path: Path, limit: int = 0) -> tuple[list[dict], dict[str, int]]:
     """One fixture per archived fix commit, plus counts of what was left out and why."""
     conn = sqlite3.connect(db_path)
-    catalog = existing_or_legacy(db_path.parent / "advisories.sqlite")
-    conn.execute("ATTACH DATABASE ? AS cat", [str(catalog)])
+    try:
+        catalog = existing_or_legacy(db_path.parent / "advisories.sqlite")
+        conn.execute("ATTACH DATABASE ? AS cat", [str(catalog)])
 
-    links: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
-    for repo, sha, ghsa, cwes, severity in conn.execute(
-        """
-        SELECT fc.repo, fc.sha, a.ghsa_id, a.cwes, a.severity
-        FROM cat.fix_commits fc
-        JOIN cat.advisories a ON a.ghsa_id = fc.ghsa_id
-        ORDER BY fc.repo, fc.sha, a.ghsa_id
-        """
-    ):
-        links[(repo, sha)].append((ghsa, cwes or "", severity or ""))
-    group_of = _advisory_groups(links)
+        links: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
+        for repo, sha, ghsa, cwes, severity in conn.execute(
+            """
+            SELECT fc.repo, fc.sha, a.ghsa_id, a.cwes, a.severity
+            FROM cat.fix_commits fc
+            JOIN cat.advisories a ON a.ghsa_id = fc.ghsa_id
+            ORDER BY fc.repo, fc.sha, a.ghsa_id
+            """
+        ):
+            links[(repo, sha)].append((ghsa, cwes or "", severity or ""))
+        group_of = _advisory_groups(links)
 
-    stats = {"commits_archived": 0, "no_source_hunk": 0, "duplicate_query": 0}
-    by_query: dict[str, dict] = {}
-    for repo, sha, patch in conn.execute(
-        "SELECT repo, sha, patch FROM patches "
-        "WHERE status = 'ok' AND patch IS NOT NULL ORDER BY repo, sha"
-    ):
-        advisories = links.get((repo, sha))
-        if not advisories:
-            continue
-        stats["commits_archived"] += 1
-        hunks = query_hunks(patch)
-        if not hunks:
-            stats["no_source_hunk"] += 1
-            continue
-        query = "\n".join(h.pre for h in hunks)
-        ghsa_ids = [ghsa for ghsa, _, _ in advisories]
-        cwes = sorted({c for _, cwe_text, _ in advisories for c in _cwe_list(cwe_text)})
-        digest = hashlib.sha256(query.encode()).hexdigest()
-        kept = by_query.get(digest)
-        if kept is not None:
-            # The same pre-fix text: a back-port of a fix already counted. Keep its labels.
-            stats["duplicate_query"] += 1
-            kept["ghsa_ids"] = sorted({*kept["ghsa_ids"], *ghsa_ids})
-            kept["cwes"] = sorted({*kept["cwes"], *cwes})
-            continue
-        by_query[digest] = {
-            "repo": repo,
-            "sha": sha,
-            "ghsa_ids": ghsa_ids,
-            "group": min(group_of[g] for g in ghsa_ids),
-            "cwes": cwes,
-            "severity": min((s.lower() for _, _, s in advisories), key=_severity_rank),
-            "files": sorted({h.path for h in hunks}),
-            "query": query,
-            "query_lines": query.count("\n") + 1,
-            "removed_lines": sum(h.removed for h in hunks),
-        }
+        stats = {"commits_archived": 0, "no_source_hunk": 0, "duplicate_query": 0}
+        by_query: dict[str, dict] = {}
+        for repo, sha, patch in conn.execute(
+            "SELECT repo, sha, patch FROM patches "
+            "WHERE status = 'ok' AND patch IS NOT NULL ORDER BY repo, sha"
+        ):
+            advisories = links.get((repo, sha))
+            if not advisories:
+                continue
+            stats["commits_archived"] += 1
+            hunks = query_hunks(patch)
+            if not hunks:
+                stats["no_source_hunk"] += 1
+                continue
+            query = "\n".join(h.pre for h in hunks)
+            ghsa_ids = [ghsa for ghsa, _, _ in advisories]
+            cwes = sorted({c for _, cwe_text, _ in advisories for c in _cwe_list(cwe_text)})
+            digest = hashlib.sha256(query.encode()).hexdigest()
+            kept = by_query.get(digest)
+            if kept is not None:
+                # The same pre-fix text: a back-port of a fix already counted. Keep its labels.
+                stats["duplicate_query"] += 1
+                kept["ghsa_ids"] = sorted({*kept["ghsa_ids"], *ghsa_ids})
+                kept["cwes"] = sorted({*kept["cwes"], *cwes})
+                kept["group"] = min(kept["group"], *(group_of[g] for g in ghsa_ids))
+                kept["severity"] = min(
+                    (kept["severity"], *(s.lower() for _, _, s in advisories)),
+                    key=_severity_rank,
+                )
+                continue
+            by_query[digest] = {
+                "repo": repo,
+                "sha": sha,
+                "ghsa_ids": ghsa_ids,
+                "group": min(group_of[g] for g in ghsa_ids),
+                "cwes": cwes,
+                "severity": min((s.lower() for _, _, s in advisories), key=_severity_rank),
+                "files": sorted({h.path for h in hunks}),
+                "query": query,
+                "query_lines": query.count("\n") + 1,
+                "removed_lines": sum(h.removed for h in hunks),
+            }
+    finally:
+        conn.close()
     fixtures = list(by_query.values())
     for fixture in fixtures:
         fixture["cards"] = sorted({CWE_TO_CARD[c] for c in fixture["cwes"] if c in CWE_TO_CARD})
@@ -227,35 +240,41 @@ def evaluate(fixtures: list[dict], conn=None) -> list[dict]:
     Tier 2 clusters are left out: they are unformalised, and a tool that cannot name the
     invariant has nothing to be right or wrong about here.
     """
-    conn = conn or rebuild_db(":memory:", data_dir=REPO_ROOT / "data")
-    rows = []
-    for fixture in fixtures:
-        hits = suggest_invariants(
-            conn, fixture["query"], include_unmapped_clusters=False, limit=TOP_K
-        )["results"]
-        rank_of = {h["id"]: i for i, h in enumerate(hits, 1)}
-        top = hits[0] if hits else None
-        rows.append(
-            {
-                "repo": fixture["repo"],
-                "sha": fixture["sha"],
-                "ghsa_ids": fixture["ghsa_ids"],
-                "group": fixture["group"],
-                "cwes": fixture["cwes"],
-                "cards": fixture["cards"],
-                "ranks": {card: rank_of.get(card) for card in fixture["cards"]},
-                "top": top["id"] if top else None,
-                "top_score": top["score"] if top else 0.0,
-                "second_score": hits[1]["score"] if len(hits) > 1 else 0.0,
-                "bm25": top["bm25_score"] if top else 0.0,
-                "n_matched": len(top["matched_terms"]) if top else 0,
-                "coverage": top["autogram_score"] if top else 0.0,
-                "confident": bool(top and top["confident"]),
-                "query_lines": fixture["query_lines"],
-                "removed_lines": fixture["removed_lines"],
-            }
-        )
-    return rows
+    owns_conn = conn is None
+    if owns_conn:
+        conn = rebuild_db(":memory:", data_dir=REPO_ROOT / "data")
+    try:
+        rows = []
+        for fixture in fixtures:
+            hits = suggest_invariants(
+                conn, fixture["query"], include_unmapped_clusters=False, limit=TOP_K
+            )["results"]
+            rank_of = {h["id"]: i for i, h in enumerate(hits, 1)}
+            top = hits[0] if hits else None
+            rows.append(
+                {
+                    "repo": fixture["repo"],
+                    "sha": fixture["sha"],
+                    "ghsa_ids": fixture["ghsa_ids"],
+                    "group": fixture["group"],
+                    "cwes": fixture["cwes"],
+                    "cards": fixture["cards"],
+                    "ranks": {card: rank_of.get(card) for card in fixture["cards"]},
+                    "top": top["id"] if top else None,
+                    "top_score": top["score"] if top else 0.0,
+                    "second_score": hits[1]["score"] if len(hits) > 1 else 0.0,
+                    "bm25": top["bm25_score"] if top else 0.0,
+                    "n_matched": len(top["matched_terms"]) if top else 0,
+                    "coverage": top["autogram_score"] if top else 0.0,
+                    "confident": bool(top and top["confident"]),
+                    "query_lines": fixture["query_lines"],
+                    "removed_lines": fixture["removed_lines"],
+                }
+            )
+        return rows
+    finally:
+        if owns_conn:
+            conn.close()
 
 
 def is_hit(row: dict, k: int) -> bool:
@@ -350,7 +369,7 @@ def write_markdown(summary: dict, path: Path) -> None:
     lines = [
         "# Blind evaluation on real security fixes",
         "",
-        "<!-- Generated by cve_corpus/eval_blind.py. Do not edit by hand. -->",
+        "<!-- Generated by benchmarks/cve_corpus/eval_blind.py. Do not edit by hand. -->",
         "",
         "One fixture per fix commit. The query is the pre-fix text of the first source hunks",
         "the commit changed; the label is the advisory's CWEs mapped to catalog cards. A",
@@ -386,8 +405,8 @@ def write_markdown(summary: dict, path: Path) -> None:
         "",
         "## By query length",
         "",
-        "The ranker's score is not normalised for query length, so read the confident share",
-        "against the size of the query.",
+        "The ranker normalises BM25 evidence by sqrt(reference / size) above the reference",
+        "query size; this table checks how confident share and recall behave by query length.",
         "",
         (
             "| Lines in query | fixtures | confident | uncovered | uncovered confident "
@@ -429,8 +448,11 @@ def main(argv: list[str] | None = None) -> int:
 
     fixtures, stats = build_fixtures(existing_or_legacy(Path(args.db)), limit=args.limit)
     conn = rebuild_db(":memory:", data_dir=REPO_ROOT / "data")
-    n_cards = conn.execute("SELECT COUNT(*) FROM canonical_invariants").fetchone()[0]
-    rows = evaluate(fixtures, conn)
+    try:
+        n_cards = conn.execute("SELECT COUNT(*) FROM canonical_invariants").fetchone()[0]
+        rows = evaluate(fixtures, conn)
+    finally:
+        conn.close()
     summary = summarise(rows, n_cards=n_cards, stats=stats)
 
     for key in ("recall@1", "recall@3", "answered_rate", "fp_rate_on_uncovered"):

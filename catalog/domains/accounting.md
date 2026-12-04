@@ -1,6 +1,6 @@
-# Domain: Accounting (`accounting`)
+# Domain: Accounting & Bookkeeping (`accounting`)
 
-- **Primary Lean 4 Module**: `InvariantDB.Domains`
+- **Primary Lean 4 Module**: `InvariantDB.Domains.Ledger`
 - **Canonical Invariants**: 1
 
 ## Conserved Total Supply (`ledger.conserved_total_supply`)

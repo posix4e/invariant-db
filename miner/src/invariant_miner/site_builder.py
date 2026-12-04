@@ -13,11 +13,10 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 import duckdb
 
-from invariant_miner.exporter import DOMAIN_TITLES, PATTERN_METADATA
+from invariant_miner.exporter import fetch_evidence_rows, safe_permalink
 from invariant_miner.lean_check import extract_lean_snippet
 from invariant_miner.query import suggest_invariants
 from invariant_miner.sampler import is_permissive_license
@@ -74,37 +73,7 @@ EVIDENCE_PER_ITEM = 3
 EVIDENCE_CANDIDATES = 60
 TOP_UNMAPPED = 6
 
-_GITHUB_REPO_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+$", re.ASCII)
-_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _SORRY_RE = re.compile(r"(?<![\w.'])sorry(?![\w'])")
-
-
-def safe_permalink(
-    url: str | None,
-    sha: str | None,
-    file_path: str | None,
-    line_start: int | None,
-) -> str | None:
-    """Build a GitHub permalink, or return None when any part is not what we expect.
-
-    The repository URL must be exactly `https://github.com/<owner>/<repo>`; the path is
-    percent-encoded; a commit SHA that is not hexadecimal degrades to the repository link.
-    """
-    if not isinstance(url, str) or not _GITHUB_REPO_RE.fullmatch(url):
-        return None
-    if {".", ".."}.intersection(url.split("/")[3:]):
-        return None
-    if not isinstance(sha, str) or not _COMMIT_SHA_RE.fullmatch(sha):
-        return url
-    if not isinstance(file_path, str) or not file_path or file_path.startswith("/"):
-        return url
-    segments = file_path.split("/")
-    if any(seg in {"", ".", ".."} for seg in segments) or "\\" in file_path:
-        return url
-    link = f"{url}/blob/{sha}/{quote(file_path, safe='/')}"
-    if isinstance(line_start, int) and not isinstance(line_start, bool) and line_start > 0:
-        link += f"#L{line_start}"
-    return link
 
 
 def _evidence_entries(rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
@@ -116,7 +85,8 @@ def _evidence_entries(rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
     """
     entries: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for lang, kind, lic, expr, url, sha, file_path, line_start in rows:
+    for lang, kind, lic, raw, norm, url, sha, file_path, line_start in rows:
+        expr = raw if raw is not None else norm
         permissive = is_permissive_license(lic)
         link = safe_permalink(url, sha, file_path, line_start)
         shown = " ".join(str(expr).split()) if (permissive and expr) else None
@@ -215,7 +185,6 @@ def build_demo(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             {
                 "tier": hit["tier"],
                 "id": hit["id"],
-                "name": hit["name"],
                 "score": hit["score"],
                 "confident": hit["confident"],
                 "matched_terms": hit["matched_terms"],
@@ -268,9 +237,9 @@ def build_site_payload(
 
     # Bindings lookup by invariant_id
     bindings_by_inv: dict[str, list[dict[str, Any]]] = {}
-    for inv_id, mod, sym, kind, notes in conn.execute(
+    for inv_id, mod, sym, kind in conn.execute(
         """
-        SELECT invariant_id, lean_module, lean_symbol, kind, notes
+        SELECT invariant_id, lean_module, lean_symbol, kind
         FROM lean_bindings
         ORDER BY lean_module ASC, lean_symbol ASC
         """
@@ -281,7 +250,6 @@ def build_site_payload(
                 "lean_symbol": sym,
                 "import_stmt": f"import {mod}",
                 "kind": kind,
-                "notes": notes,
                 "snippet": extract_lean_snippet(lean_dir, mod, sym),
             }
         )
@@ -299,8 +267,6 @@ def build_site_payload(
     ).fetchall()
 
     canonical_list: list[dict[str, Any]] = []
-    by_domain_agg: dict[str, dict[str, Any]] = {}
-    by_pattern_canon_cnt: dict[str, int] = {p: 0 for p in PATTERN_METADATA}
 
     for row in catalog_rows:
         (
@@ -318,49 +284,7 @@ def build_site_payload(
         ) = row
         domains = domains or []
         emp_count_int = int(emp_count or 0)
-        by_pattern_canon_cnt[pattern] = by_pattern_canon_cnt.get(pattern, 0) + 1
-
-        for dom in domains:
-            title, lean_mod = DOMAIN_TITLES.get(
-                dom, (dom.replace("_", " ").title(), "InvariantDB.Domains")
-            )
-            entry = by_domain_agg.setdefault(
-                dom,
-                {
-                    "name": dom,
-                    "title": title,
-                    "lean_module": lean_mod,
-                    "canonical_count": 0,
-                    "empirical_support": 0,
-                },
-            )
-            entry["canonical_count"] += 1
-            entry["empirical_support"] += emp_count_int
-
-        ev_rows = conn.execute(
-            f"""
-            SELECT
-                mp.language,
-                mp.source_kind,
-                r.license,
-                COALESCE(mp.raw_expression, mp.normalized_expr) AS expr,
-                r.url,
-                mp.commit_sha,
-                mp.file_path,
-                mp.line_start
-            FROM invariant_cluster_links AS icl
-            JOIN cluster_memberships AS cm
-                ON cm.cluster_id = icl.cluster_id
-            JOIN mined_predicates AS mp
-                ON mp.predicate_id = cm.predicate_id
-            JOIN repos AS r
-                ON r.repo_id = mp.repo_id
-            WHERE icl.invariant_id = ?
-            ORDER BY cm.confidence DESC NULLS LAST, mp.predicate_id ASC
-            LIMIT {EVIDENCE_CANDIDATES}
-            """,
-            [inv_id],
-        ).fetchall()
+        ev_rows = fetch_evidence_rows(conn, invariant_id=inv_id, limit=EVIDENCE_CANDIDATES)
 
         canonical_list.append(
             {
@@ -381,31 +305,6 @@ def build_site_payload(
             }
         )
 
-    cluster_pattern_counts = dict(
-        conn.execute(
-            """
-            SELECT structural_hint, COUNT(*)
-            FROM invariant_clusters
-            WHERE COALESCE(structural_hint, '') <> 'Noise'
-            GROUP BY 1
-            """
-        ).fetchall()
-    )
-    by_pattern = [
-        {
-            "name": pat,
-            "intuition": intuition,
-            "canonical_count": by_pattern_canon_cnt.get(pat, 0),
-            "cluster_count": int(cluster_pattern_counts.get(pat, 0)),
-        }
-        for pat, (intuition, _, _) in sorted(PATTERN_METADATA.items())
-    ]
-
-    by_domain = sorted(
-        by_domain_agg.values(),
-        key=lambda d: (-d["empirical_support"], -d["canonical_count"], d["name"]),
-    )
-
     # Unmapped Tier 2 signal clusters
     unmapped_rows = conn.execute(
         """
@@ -416,28 +315,7 @@ def build_site_payload(
     ).fetchall()
     unmapped_list: list[dict[str, Any]] = []
     for cid, label, hint, dom_hints, summary, mem_count in unmapped_rows:
-        sample_rows = conn.execute(
-            f"""
-            SELECT
-                mp.language,
-                mp.source_kind,
-                r.license,
-                COALESCE(mp.raw_expression, mp.normalized_expr) AS expr,
-                r.url,
-                mp.commit_sha,
-                mp.file_path,
-                mp.line_start
-            FROM cluster_memberships AS cm
-            JOIN mined_predicates AS mp
-                ON mp.predicate_id = cm.predicate_id
-            JOIN repos AS r
-                ON r.repo_id = mp.repo_id
-            WHERE cm.cluster_id = ?
-            ORDER BY cm.confidence DESC NULLS LAST, mp.predicate_id ASC
-            LIMIT {EVIDENCE_CANDIDATES}
-            """,
-            [cid],
-        ).fetchall()
+        sample_rows = fetch_evidence_rows(conn, cluster_id=cid, limit=EVIDENCE_CANDIDATES)
         unmapped_list.append(
             {
                 "id": cid,
@@ -463,19 +341,16 @@ def build_site_payload(
             "lean_bindings": n_bindings,
             "lean_bindings_verified_in_ci": n_bindings_verified,
             "languages_count": len(by_language),
-            "source_kinds_count": len(by_source_kind),
             "queryable_concepts": n_canon + n_unmapped_signal,
         },
         "lean": lean_library_stats(lean_dir),
         "breakdowns": {
             "by_source_kind": by_source_kind,
             "by_language": by_language,
-            "by_pattern": by_pattern,
-            "by_domain": by_domain,
         },
         "milestones": [dict(m) for m in MILESTONES],
         "top_unmapped_clusters": [
-            {"id": c["id"], "name": c["name"], "count": c["empirical_predicate_count"]}
+            {"name": c["name"], "count": c["empirical_predicate_count"]}
             for c in unmapped_list[:TOP_UNMAPPED]
         ],
         "demo": build_demo(conn),

@@ -27,6 +27,7 @@ from importlib import metadata
 from pathlib import Path
 
 import duckdb
+
 from invariant_miner.harvest import embed_db
 from invariant_miner.snapshots import (
     CANONICAL_TABLES,
@@ -255,7 +256,7 @@ def build(version: str, commit: str, data_dir: Path, out_dir: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", required=True, help="Release tag, for example v0.2.0.")
+    parser.add_argument("--version", required=True, help="Release tag, for example v0.3.0.")
     parser.add_argument("--commit", required=True, help="Full SHA of the commit being released.")
     parser.add_argument("--data-dir", default="data", help="Path to the git-tracked data/.")
     parser.add_argument("--out-dir", required=True, help="Receives assets/ and RELEASE_NOTES.md.")

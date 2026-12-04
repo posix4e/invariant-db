@@ -10,9 +10,8 @@ import urllib.error
 from email.message import Message
 from pathlib import Path
 
-import pytest
-
 import collect_advisories
+import pytest
 from archive_patches import MAX_ATTEMPTS, GitHub, rate_limit_wait, run
 
 

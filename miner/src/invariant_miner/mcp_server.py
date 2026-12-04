@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TextIO
 
+from invariant_miner._version import __version__
 from invariant_miner.cli import (
     DEFAULT_QUERY_LIMIT,
     _get_lean_template,
@@ -34,7 +35,7 @@ from invariant_miner.cli import (
 
 SERVER_INFO = {
     "name": "invariant-db",
-    "version": "0.1.0",
+    "version": __version__,
 }
 
 # Protocol revisions this server implements, newest first. `initialize` answers with the

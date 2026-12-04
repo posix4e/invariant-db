@@ -207,3 +207,34 @@ def test_evaluate_scores_a_fixture_against_the_real_catalog() -> None:
     assert row["n_matched"] >= 1
     assert row["confident"] == (row["top_score"] >= 0.5)
     assert is_hit(row, 5)
+
+
+def test_split_hunks_preserves_paths_containing_space_b_slash() -> None:
+    """Paths containing ' b/' must not be truncated by a greedy diff --git header match."""
+    patch = _github_patch(("src/part a/sub b/pay.py", HUNK))
+    (hunk,) = split_hunks(patch)
+    assert hunk.path == "src/part a/sub b/pay.py"
+
+
+def test_build_fixtures_backport_dedup_keeps_min_group_and_highest_severity(tmp_path: Path) -> None:
+    """Back-port deduplication must recompute group (min) and severity (highest)."""
+    db = _archive(
+        tmp_path,
+        advisories=[
+            ("GHSA-9", "CWE-863", "low"),
+            ("GHSA-1", "CWE-639", "critical"),
+        ],
+        links=[
+            ("o/r", "a1", "GHSA-9"),
+            ("o/r", "b2", "GHSA-1"),  # back-port with same pre-fix text, higher severity, smaller group
+        ],
+        patches=[
+            ("o/r", "a1", _github_patch(("src/pay.py", HUNK))),
+            ("o/r", "b2", _github_patch(("src/pay.py", HUNK))),
+        ],
+    )
+    (fixture,), stats = build_fixtures(db)
+    assert stats["duplicate_query"] == 1
+    assert fixture["ghsa_ids"] == ["GHSA-1", "GHSA-9"]
+    assert fixture["group"] == "GHSA-1"
+    assert fixture["severity"] == "critical"

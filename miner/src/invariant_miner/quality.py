@@ -20,7 +20,7 @@ from invariant_miner.cluster_review import load_label_entries
 from invariant_miner.extractors import is_unit_test_path
 from invariant_miner.lexing import is_balanced
 from invariant_miner.normalizer import is_abstracted_shape
-from invariant_miner.query import tokenize_identifier
+from invariant_miner.query import card_tokens
 from invariant_miner.sampler import is_permissive_license
 from invariant_miner.snapshots import rebuild_db
 
@@ -36,7 +36,6 @@ _CVL_HEADER_ONLY = re.compile(
 _EMPTY_DEFINITION = re.compile(r"==\s*$")
 # `a, b` with no call and no operator: an equality assertion whose relation was dropped.
 _BARE_PAIR = re.compile(r"^[\w.\[\]]+\s*,\s*[\w.\[\]]+$")
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 MAX_REPO_SHARE = 0.15
 MIN_LINK_SUPPORT = 0.6  # share of reviewed samples that must be instances of the invariant
@@ -46,10 +45,7 @@ _NO_PATH_RULE_LANGS = frozenset({"TLA+", "Dafny", "Lean", "Certora"})
 
 
 def _tokens(text: str) -> set[str]:
-    out: set[str] = set()
-    for ident in _IDENT_RE.findall(text):
-        out.update(tokenize_identifier(ident))
-    return out
+    return set(card_tokens(text))
 
 
 def compute_quality(

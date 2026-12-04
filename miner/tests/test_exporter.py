@@ -2,7 +2,11 @@
 
 from pathlib import Path
 
-from invariant_miner.exporter import export_catalog_clean, verify_catalog_up_to_date
+from invariant_miner.exporter import (
+    DOMAIN_TITLES,
+    export_catalog_clean,
+    verify_catalog_up_to_date,
+)
 from invariant_miner.snapshots import rebuild_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +23,10 @@ def test_exporter_is_deterministic_and_verifiable(tmp_path: Path) -> None:
         assert (cat_dir / "README.md").is_file()
         assert (cat_dir / "patterns" / "conserved.md").is_file()
         assert (cat_dir / "domains" / "ledger.md").is_file()
+        for dom in ("accounting", "pricing_slippage", "rate_limiting", "replay_security"):
+            assert dom in DOMAIN_TITLES
+            domain_md = (cat_dir / "domains" / f"{dom}.md").read_text(encoding="utf-8")
+            assert "`InvariantDB.Domains`" not in domain_md
 
         assert verify_catalog_up_to_date(conn, cat_dir) == []
 

@@ -1,6 +1,6 @@
-# Domain: Replay Security (`replay_security`)
+# Domain: Replay Protection & Nonces (`replay_security`)
 
-- **Primary Lean 4 Module**: `InvariantDB.Domains`
+- **Primary Lean 4 Module**: `InvariantDB.Domains.Discovered`
 - **Canonical Invariants**: 1
 
 ## Monotonic Nonce Replay Protection (`discovered.replay_protection`)

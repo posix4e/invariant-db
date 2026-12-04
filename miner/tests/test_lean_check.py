@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -442,6 +443,34 @@ def test_every_bound_symbol_has_a_snippet() -> None:
         if extract_lean_snippet(REPO_ROOT / "lean", module, symbol) is None
     ]
     assert missing == []
+
+
+def test_block_comment_starts_respects_line_comments_and_strings(tmp_path: Path) -> None:
+    """`/-` inside `--` line comments or string literals must not open a block comment."""
+    lean_file = tmp_path / "lean" / "Demo" / "Comments.lean"
+    lean_file.parent.mkdir(parents=True)
+    lean_file.write_text(
+        'def first : String := "/- not a comment \\" /- still string"\n'
+        "-- line comment mentioning /- should not hide the next theorem\n"
+        "theorem after_comment : True := trivial\n",
+        encoding="utf-8",
+    )
+    assert (
+        extract_lean_snippet(tmp_path / "lean", "Demo.Comments", "after_comment")
+        == "theorem after_comment : True := trivial"
+    )
+
+
+def test_lean_check_module_emits_no_runpy_warning() -> None:
+    """`python -m invariant_miner.lean_check` must not warn about pre-imported submodules."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "invariant_miner.lean_check", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert "RuntimeWarning" not in proc.stderr
 
 
 # --------------------------------------------------------------------------------------------

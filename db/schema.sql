@@ -100,6 +100,7 @@ WITH cluster_stats AS (
     FROM invariant_cluster_links AS icl
     JOIN invariant_clusters AS ic
         ON ic.cluster_id = icl.cluster_id
+    WHERE COALESCE(ic.structural_hint, '') <> 'Noise'
     GROUP BY icl.invariant_id
 ),
 lean_stats AS (

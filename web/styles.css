@@ -311,7 +311,6 @@ a:hover {
 
 .two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .three-col { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.four-col { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 .card-grid > * {
   min-width: 0;
@@ -651,6 +650,16 @@ a:hover {
   margin-bottom: 1.15rem;
 }
 
+.bench-long-wrap {
+  margin-top: 1.25rem;
+}
+
+.bench-subhead {
+  margin: 0 0 0.35rem;
+  font-size: 0.96rem;
+  color: #f8fafc;
+}
+
 .table-wrap {
   overflow-x: auto;
 }
@@ -854,7 +863,6 @@ input:focus-visible {
   .hero-grid,
   .two-col,
   .three-col,
-  .four-col,
   .kpi-strip {
     grid-template-columns: 1fr;
   }

@@ -5,11 +5,14 @@ commit, archive those commits' diffs, and use the pre-fix code as retrieval quer
 nobody wrote against the catalog. This replaces the self-authored benchmark as the external
 check the audit (issue #21) asked for.
 
-**Status of the numbers.** Stages 1 and 2 are as first run. The stage 3 and 4 figures in
-`results/` come from the first version of the method. A review found that method counted the
-same code more than once, used labels that did not match the cards, and drew a conclusion
-the data does not support (section 3). The method is fixed in this directory; the full-corpus
-results have **not** been regenerated yet, because that needs the local archive.
+**Status of the numbers.** Stages 1 and 2 are as first run (`results/coverage.json` holds
+the stage 1 counts). The stage 3 and 4 figures from the first version of the method were
+removed from `results/` because a review found that method counted the same code more than
+once, used labels that did not match the cards, and drew a conclusion the data does not
+support (section 3). Method 2 is fixed in this directory, and ranker query-length
+normalisation has since landed in `miner/src/invariant_miner/query.py` (PR #37); the
+full-corpus stage 3 and 4 results have **not** been regenerated yet, because that needs the
+local archive.
 
 ## 1. Where the catalog stood
 
@@ -24,8 +27,8 @@ results have **not** been regenerated yet, because that needs the local archive.
 | --- | --- | --- | --- |
 | 1. Collect every GitHub-reviewed advisory | `collect_advisories.py` | `advisories.jsonl`, `advisories.sqlite`, `coverage.json` | done |
 | 2. Archive the diff of every fix commit | `archive_patches.py` | `patches.sqlite` | done |
-| 3. Blind retrieval evaluation on pre-fix code | `eval_blind.py` | `eval.json`, `eval_summary.json`, `eval.md` | first run done; regenerate |
-| 4. Abstention at matched false-positive rates | `abstention.py` | `abstention.json`, `abstention.md` | first run done; regenerate |
+| 3. Blind retrieval evaluation on pre-fix code | `eval_blind.py` | `eval.json`, `eval_summary.json`, `eval.md` | method 2 ready; regenerate |
+| 4. Abstention at matched false-positive rates | `abstention.py` | `abstention.json`, `abstention.md` | method 2 ready; regenerate |
 | 5. Mine guards from the fixes and grow the catalog | — | — | not started |
 
 What the corpus is not: GitHub reviews advisories for package ecosystems (npm, pip, Composer,
@@ -63,7 +66,7 @@ identifier-abstracted shape (ADR-7). The archive does not hold whole files.
 
 ## 3. The evaluation
 
-### First run (method 1, files in `results/`)
+### First run (method 1, historical — files dropped from `results/`)
 
 34,166 rows, one per (commit, advisory, CWE): 6,660 labelled with a card, 27,506 not.
 
@@ -97,17 +100,18 @@ For comparison, the self-authored benchmark reported 0.68 on 72 paraphrase fixtu
 6. **The conclusion did not follow.** The report said the 53% false-positive rate was a limit
    of retrieval quality, not calibration. It is mostly query length (next section).
 
-### The false-positive rate tracks query length
+### The false-positive rate tracked query length (fixed in PR #37)
 
-The ranker's score is the BM25 evidence summed over every query term that matches a card,
-squashed to 0–1 (`score = e / (e + 4)`). It is not normalised for the size of the query, so
-more text means more matches and a higher score. The 0.5 threshold was chosen on short
-hand-written snippets.
+Before PR #37, the ranker's score was the BM25 evidence summed over every query term that
+matched a card, squashed to 0–1 (`score = e / (e + 4)`), with no normalisation for the size
+of the query. More text meant more matches and a higher score, while the 0.5 threshold had
+been chosen on short hand-written snippets.
 
 A check on 246 fix commits of 56 widely used packages (taken from OSV, not from this
-archive), run through method 2, gives 227 fixtures and a 0.485 false-positive rate, close to
-the first run's 0.534. Split by query length, with random windows of unrelated code from the
-Python standard library (text and maths utilities) alongside:
+archive), run through method 2 against the unnormalised ranker, gave 227 fixtures and a
+0.485 false-positive rate, close to the first run's 0.534. Split by query length, with
+random windows of unrelated code from the Python standard library (text and maths utilities)
+alongside:
 
 | Lines in query | Uncovered fix code answered confidently | Stdlib windows answered confidently |
 | --- | ---: | ---: |
@@ -117,11 +121,13 @@ Python standard library (text and maths utilities) alongside:
 | 40–79 (50) | 0.81 | 0.53 |
 | 80 or more (100) | 1.00 | 0.80 |
 
-So the shipped threshold answers almost any query of 50 lines or more, whatever it contains.
-That is a calibration defect in `miner/src/invariant_miner/query.py`, and it is fixable there:
-the ranker already computes the share of the query a match covers (`autogram_score`). Whether
-retrieval quality is also a limit can only be judged once the score no longer depends on
-length. The sample is small; `eval_blind.py` now prints this table for the full corpus.
+So the unnormalised ranker answered almost any query of 50 lines or more, whatever it
+contained. PR #37 fixed that calibration defect in `miner/src/invariant_miner/query.py` by
+scaling BM25 evidence by `sqrt(QUERY_SIZE_REFERENCE / size)` for queries larger than
+`QUERY_SIZE_REFERENCE = 8.0` and adding the `negative_long` split to `benchmarks/fixtures.json`
+(where false positives stay at 1.9%–5.0% across 25–200 line windows; see
+`benchmarks/RESULTS.md`). Regenerating `eval_blind.py` on the full CVE archive will now
+measure retrieval quality without the length confound.
 
 ### Method 2 (what the scripts do now)
 
@@ -170,11 +176,13 @@ Each produced a successful-looking run with wrong numbers.
 
 ## 5. What to do next
 
-1. Regenerate `results/` from the full archive with method 2 (`eval_blind.py`, then
-   `abstention.py`), and replace section 3's first-run table with it.
-2. Make the ranker's confidence independent of query length, add long negatives to
-   `benchmarks/`, and run stage 3 again. Only then does the false-positive rate say something
-   about the catalog rather than about the size of the query.
+1. Regenerate `results/` from the full archive with method 2 (`benchmarks/cve_corpus/eval_blind.py`,
+   then `benchmarks/cve_corpus/abstention.py`) against the length-normalised ranker, and
+   replace section 3's first-run table with it.
+2. **Done (PR #37):** query-length normalisation (`QUERY_SIZE_REFERENCE = 8.0`) landed in
+   `miner/src/invariant_miner/query.py` and long negatives (`negative_long`) were added to
+   `benchmarks/`. Running stage 3 again on the full archive will now measure retrieval quality
+   rather than query size.
 3. Stage 5 is the point of the corpus: mine the guards the fixes added. The archive holds diff
    hunks, and the tree-sitter guard extractor needs whole pre- and post-fix files, so that
    stage needs a per-commit fetch of the touched files.
