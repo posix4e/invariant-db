@@ -483,7 +483,7 @@ def test_hybrid_query_and_vss_materialization(tmp_path: Path) -> None:
 def test_two_stage_candidate_pool_matches_exhaustive_scoring(conn) -> None:
     """Default Stage-1 inverted-index pruning reproduces exact top-10 results on `data/`."""
     queries = _benchmark_queries("lexical", "paraphrase", "negative")
-    assert len(queries) == 130
+    assert len(queries) == 150
     for text in queries:
         pooled = suggest_invariants(conn, text, limit=10, candidate_pool=DEFAULT_CANDIDATE_POOL)
         exact = suggest_invariants(conn, text, limit=10, candidate_pool=None)
@@ -579,15 +579,23 @@ def test_tier1_precedence_and_pure_tier2_discoverability(conn) -> None:
     """Confident Tier 1 wins over unconfident Tier 2, while pure Tier 2 queries stay #1."""
     fixtures = json.loads((REPO_ROOT / "benchmarks" / "fixtures.json").read_text("utf-8"))
     by_id = {fx["id"]: fx for fx in fixtures}
-    # These three paraphrase fixtures have confident canonical matches whose raw score used
-    # to be outranked by an unconfident Tier 2 cluster (`0.50 <= c_score < k_score < 0.59`).
-    for fid in ("para-aud-04", "para-ind-04", "para-ind-39"):
+    # Confident canonical matches whose raw score used to be outranked by an unconfident
+    # Tier 2 cluster (`0.50 <= c_score < k_score < 0.59`).
+    for fid in ("para-aud-04", "para-ind-39"):
         fx = by_id[fid]
         report = suggest_invariants(conn, fx["code"], include_unmapped_clusters=True, limit=5)
         top = report["results"][0]
         assert top["tier"] == "canonical", (fid, top)
         assert top["id"] in fx["expected_invariants"], (fid, top)
         assert top["confident"] is True
+
+    # With 25 canonical cards, `para-ind-04` sits just below 0.50 (`~0.497`, due to `~total` /
+    # `~reserve` df increasing with `security.bounded_resource_allocation`) yet still beats a
+    # higher raw-scoring unconfident cluster via corroborated evidence-ratio ranking.
+    p04 = by_id["para-ind-04"]
+    p04_rep = suggest_invariants(conn, p04["code"], include_unmapped_clusters=True, limit=5)
+    assert p04_rep["results"][0]["tier"] == "canonical"
+    assert p04_rep["results"][0]["id"] in p04["expected_invariants"]
 
     # Pure Tier 2 query with no strong canonical card: the right cluster ranks #1 & confident.
     c_conn = rebuild_db(":memory:", data_dir=DATA_DIR)

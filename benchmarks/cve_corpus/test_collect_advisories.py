@@ -119,9 +119,17 @@ def test_write_db_refuses_a_degenerate_run(tmp_path: Path) -> None:
 
 
 def test_coverage_maps_cwes_to_cards() -> None:
-    adv = _adv(references=["https://github.com/o/r/commit/abc1234"], cwes=["CWE-862"])
+    adv = _adv(
+        references=["https://github.com/o/r/commit/abc1234"],
+        cwes=["CWE-862", "CWE-79", "CWE-22", "CWE-23", "CWE-59", "CWE-400", "CWE-200", "CWE-20"],
+    )
     cov = coverage([adv])
     assert cov["by_card"]["auth.no_privilege_escalation"] == 1
+    assert cov["by_card"]["security.xss_output_encoding"] == 1
+    assert cov["by_card"]["security.path_traversal_containment"] == 3
+    assert cov["by_card"]["security.bounded_resource_allocation"] == 1
+    assert cov["by_card"]["security.info_exposure_non_leakage"] == 1
+    assert cov["by_card"]["security.strict_input_validation"] == 1
 
 
 def test_every_mapped_card_exists_in_the_catalog() -> None:
@@ -129,6 +137,7 @@ def test_every_mapped_card_exists_in_the_catalog() -> None:
     cards = REPO_ROOT / "data" / "canonical" / "canonical_invariants.jsonl"
     known = {json.loads(line)["invariant_id"] for line in cards.read_text().splitlines() if line}
     assert set(CWE_TO_CARD.values()) <= known
+    assert set(CWE_TO_CARD).isdisjoint(set(coverage([])["cwe_to_pattern"]))
 
 
 def test_existing_or_legacy_prefers_the_new_name(tmp_path: Path) -> None:

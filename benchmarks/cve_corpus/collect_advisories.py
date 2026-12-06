@@ -57,10 +57,15 @@ SMALL_FIX_RE = re.compile(
 
 #: CWE -> catalog card (invariant_id). Only CWEs whose weakness *is* a violation of the card's
 #: invariant are listed; this is the relevance label of the blind evaluation, so a loose
-#: entry turns word overlap into a "hit". Still coarse: CWE-770 covers size caps as well as
-#: rate limits. Deliberately not mapped, because the card states a different property:
+#: entry turns word overlap into a "hit". Some umbrella CWEs remain coarse: CWE-770 covers
+#: size caps as well as rate limits, CWE-400 covers both CPU/algorithmic DoS and memory/byte
+#: exhaustion (mapped to `security.bounded_resource_allocation`, distinct from interval
+#: booking `allocation.capacity_and_disjoint_bookings`), CWE-200 spans several disclosure
+#: channels, and CWE-20 is a broad input-validation umbrella.
 #:
-#: * CWE-400 (resource exhaustion) is not `allocation.capacity_and_disjoint_bookings`.
+#: Deliberately not mapped, because no current card states that property:
+#:
+#: * CWE-78 / CWE-89 / CWE-94 (OS command, SQL, and code injection) await parameterized-sink cards.
 #: * CWE-502 (deserialising untrusted data) and CWE-838 are not a codec round-trip law.
 #: * CWE-601 (open redirect) is not tenant isolation.
 #: * CWE-190/191/1339 (integer and precision errors) are not non-negative balances.
@@ -72,21 +77,21 @@ CWE_TO_CARD = {
     "CWE-639": "auth.tenant_isolation",
     "CWE-566": "auth.tenant_isolation",
     "CWE-770": "discovered.rate_limit_token_bucket",
+    "CWE-79": "security.xss_output_encoding",
+    "CWE-22": "security.path_traversal_containment",
+    "CWE-23": "security.path_traversal_containment",
+    "CWE-59": "security.path_traversal_containment",
+    "CWE-400": "security.bounded_resource_allocation",
+    "CWE-200": "security.info_exposure_non_leakage",
+    "CWE-20": "security.strict_input_validation",
 }
 
 #: CWE -> the structural pattern from InvariantDB.Core.Patterns it exercises, for CWEs that
 #: have no card today. Used to plan catalog growth rather than to score retrieval.
 CWE_TO_PATTERN = {
-    "CWE-22": "EscapedPath (candidate)",
-    "CWE-23": "EscapedPath (candidate)",
-    "CWE-59": "EscapedPath (candidate)",
     "CWE-78": "EscapedInput (candidate)",
     "CWE-89": "EscapedInput (candidate)",
     "CWE-94": "EscapedInput (candidate)",
-    "CWE-79": "EscapedOutput (candidate)",
-    "CWE-200": "Frame / non-leak (candidate)",
-    "CWE-20": "Referential (candidate)",
-    "CWE-400": "Bounded (candidate)",
 }
 
 

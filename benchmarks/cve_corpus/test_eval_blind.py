@@ -105,10 +105,10 @@ def test_build_fixtures_scores_each_commit_once(tmp_path: Path) -> None:
     db = _archive(
         tmp_path,
         advisories=[
-            ("GHSA-1", "CWE-79,CWE-863", "medium"),
-            ("GHSA-2", "CWE-22,NVD-CWE-noinfo", "critical"),
+            ("GHSA-1", "CWE-89,CWE-863", "medium"),
+            ("GHSA-2", "CWE-502,NVD-CWE-noinfo", "critical"),
             ("GHSA-3", "CWE-639", "low"),
-            ("GHSA-4", "CWE-79", "high"),
+            ("GHSA-4", "CWE-89", "high"),
         ],
         links=[
             ("o/r", "a1", "GHSA-1"),  # one commit, two advisories, three specific CWEs
@@ -131,13 +131,13 @@ def test_build_fixtures_scores_each_commit_once(tmp_path: Path) -> None:
 
     first = by_sha["a1"]
     assert first["ghsa_ids"] == ["GHSA-1", "GHSA-2", "GHSA-3"]
-    assert first["cwes"] == ["CWE-22", "CWE-639", "CWE-79", "CWE-863"]
+    assert first["cwes"] == ["CWE-502", "CWE-639", "CWE-863", "CWE-89"]
     assert first["cards"] == [PRIV, TENANT]
     assert first["severity"] == "critical"
     assert (first["query_lines"], first["removed_lines"]) == (3, 1)
 
     second = by_sha["b2"]
-    assert second["cards"] == []  # CWE-22 has no card: uncovered, not a miss
+    assert second["cards"] == []  # CWE-502 has no card: uncovered, not a miss
     assert second["group"] == first["group"]
 
 
@@ -155,10 +155,10 @@ def _row(cards, ranks, *, confident, lines, cwes=(), removed=1) -> dict:
 def test_summarise_reports_recall_next_to_its_baselines() -> None:
     rows = [
         _row([PRIV], [1], confident=True, lines=5, cwes=["CWE-863"]),
-        _row([PRIV], [3], confident=False, lines=30, cwes=["CWE-862", "CWE-79"]),
+        _row([PRIV], [3], confident=False, lines=30, cwes=["CWE-862", "CWE-89"]),
         _row([TENANT], [None], confident=True, lines=30, cwes=["CWE-639"]),
-        _row([], [], confident=True, lines=100, cwes=["CWE-79"], removed=0),
-        _row([], [], confident=False, lines=5, cwes=["CWE-22"]),
+        _row([], [], confident=True, lines=100, cwes=["CWE-89"], removed=0),
+        _row([], [], confident=False, lines=5, cwes=["CWE-502"]),
     ]
     s = summarise(rows, n_cards=20, stats={"commits_archived": 7, "no_source_hunk": 2})
     assert (s["fixtures"], s["covered_fixtures"], s["uncovered_fixtures"]) == (5, 3, 2)
@@ -175,7 +175,7 @@ def test_summarise_reports_recall_next_to_its_baselines() -> None:
     assert s["by_query_lines"]["20-39"]["covered_recall@1"] == 0.0
     assert s["by_cwe"]["CWE-863"] == {"n": 1, "hit@1": 1, "hit@3": 1, "answered": 1}
     assert s["by_cwe"]["CWE-862"] == {"n": 1, "hit@1": 0, "hit@3": 1, "answered": 0}
-    assert "CWE-79" not in s["by_cwe"]
+    assert "CWE-89" not in s["by_cwe"]
 
 
 def test_a_fixture_hits_when_any_expected_card_ranks() -> None:

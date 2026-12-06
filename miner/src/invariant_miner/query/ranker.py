@@ -10,6 +10,7 @@ from typing import Any
 import duckdb
 
 from invariant_miner.query.bm25 import (
+    _UNIT_IDF_REFERENCE,
     CONFIDENCE_THRESHOLD,
     SCORE_HALF_SATURATION,
     _Bm25Corpus,
@@ -485,7 +486,9 @@ def suggest_invariants(
     snap = _get_snapshot(conn, need_clusters=include_unmapped_clusters)
     canon_items = snap.canonical.items
     canon_corpus = snap.canonical.corpus(expand_concepts) if canon_items else None
-    canonical_unit = canon_corpus.unit_idf if canon_corpus is not None else None
+    canonical_unit = (
+        min(canon_corpus.unit_idf, _UNIT_IDF_REFERENCE) if canon_corpus is not None else None
+    )
     n_clusters = len(snap.clusters.items) if (include_unmapped_clusters and snap.clusters) else 0
     cluster_threshold = confidence_threshold_for("empirical_cluster", n_clusters=n_clusters)
     if include_unmapped_clusters:
