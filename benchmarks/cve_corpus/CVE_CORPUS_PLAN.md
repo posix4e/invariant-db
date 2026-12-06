@@ -17,12 +17,14 @@ unreviewed CVEs are out of scope until another source is added.
 | 2 | **Archive** each fix commit's diff and its repository's licence | `patches.sqlite` | For each fix: what changed, how much, and under which licence. |
 | 3 | **Blind evaluate** `query-by-code` on pre-fix code | `eval.json`, `eval_summary.json`, `eval.md` | How often does the catalog retrieve a relevant card for real vulnerable code, and how often does it answer confidently on code no card covers? |
 | 4 | **Abstention** at matched false-positive rates | `abstention.json`, `abstention.md` | At a false-positive rate a developer would accept, how much does the catalog answer and how often is it right? |
-| 5 | **Mine guards and grow the catalog** (not started) | — | Which new patterns and cards the corpus demands, ranked by CVE support. |
+| 5 | **Mine guards and grow the catalog** (`mine_fix_guards.py`) | `fix_guards.sqlite` (opt. `mined_predicates.parquet`) | Which new patterns and cards the corpus demands, ranked by CVE support. |
 
 Stages 1 and 2 call GitHub's API: about 380 pages, then one call per commit and one per
 repository, about 33,000 in all (some six to seven hours at the authenticated rate limit).
-Stage 3 reads the archive; stage 4 reads stage 3's `eval.json`. Stage 5 needs whole pre- and
-post-fix files, which the archive does not hold.
+Stage 3 reads the archive; stage 4 reads stage 3's `eval.json`. Stage 5 (`mine_fix_guards.py`)
+fetches whole pre- and post-fix files in memory (via parent SHA resolved from GitHub's commit
+API), runs `invariant_miner.diff_miner.new_guards_between` + `enrich_predicate`, and enforces
+ADR-7 stripping before writing `fix_guards.sqlite` or optional `--export-parquet`.
 
 The tables are SQLite files. Summaries of the last full run are committed under
 `benchmarks/cve_corpus/results/`; see the note there on which method produced them.

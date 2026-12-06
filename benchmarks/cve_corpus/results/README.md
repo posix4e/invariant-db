@@ -14,9 +14,9 @@ scores each fix commit once, filters to authored source before choosing hunks, u
 narrower 6-CWE label map, reports baselines and a breakdown by query length, and chooses
 abstention cut-offs on a training half. `../REPORT.md` section 3 explains why.
 
-Ranker query-length normalisation has since landed in `miner/src/invariant_miner/query.py`
-(PR #37: BM25 evidence is scaled by `sqrt(QUERY_SIZE_REFERENCE / size)` above
-`QUERY_SIZE_REFERENCE = 8.0`). Regenerating Method 2 outputs from the local archive will
+Ranker query-length normalisation has since landed in `miner/src/invariant_miner/query/`
+(PR #37: `query/bm25.py` scales BM25 evidence by `sqrt(QUERY_SIZE_REFERENCE / size)` above
+`QUERY_SIZE_REFERENCE = 8.0`, applied in `query/ranker.py`). Regenerating Method 2 outputs from the local archive will
 reflect the length-normalised ranker:
 
 ```bash
