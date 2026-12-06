@@ -58,7 +58,7 @@
         <li><a href="#motivation">1. Motivation: The Two Gaps</a></li>
         <li><a href="#architecture">2. Two-Tier Architecture</a></li>
         <li><a href="#retrieval">3. Retrieval &amp; Honest Limits</a></li>
-        <li><a href="#cve-blind">3.3 Blind CVE Audit</a></li>
+        <li><a href="#cve-blind">3.2 Blind CVE Audit</a></li>
         <li><a href="#scaling">4. Scaling Tier 2 (Stage 1)</a></li>
         <li><a href="#next">5. What Comes Next</a></li>
         <li><a href="#reproduce">6. Verification</a></li>
@@ -350,7 +350,7 @@
         <h3>3.1 Why Naive BM25 Fails on Real Source Files</h3>
         <p>
           The offline ranker scores code snippets using BM25 over camelCase/snake_case-split identifier
-          stems plus a curated multi-word <strong>concept lexicon</strong> (<code>~conservation</code>,
+          stems plus a curated multi-word <strong>concept lexicon</strong> (<code>~conserve</code>,
           <code>~replay</code>, <code>~quorum</code>, etc.), where generic programming words like
           <code>value</code> or <code>status</code> carry down-weighted weight (0.3) and concept expansions
           credit each token once without double-counting. Two subtle statistical bugs initially broke
@@ -362,7 +362,8 @@
             <strong>The query-length bug (fixed in PR #37):</strong> Raw BM25 sums evidence over every
             distinct query token. On unrelated code where no invariant applies, incidental term collisions
             grow as &radic;size(q). Before normalization, an unnormalized ranker falsely fired on
-            58%–100% of 100–200 line unrelated source files. Multiplying raw BM25 evidence by a square-root
+            58%–100% of 25–200 line unrelated source files (58.1% at 25 lines, 90.0% at 50, and 100% at
+            100–200). Multiplying raw BM25 evidence by a square-root
             length scale preserves exact within-query ranking while holding false positives near 5% across
             any file size:
           </li>
@@ -390,8 +391,9 @@
             <strong>The multiple-hypothesis cluster problem (fixed in PR #38):</strong> Even after
             equalizing BM25 IDF scale across Tier 1 and Tier 2, taking the maximum over 167+ Tier 2 clusters
             raises extreme-value noise compared to taking the maximum over 20 canonical cards. Holding both
-            tiers to 0.50 doubled false positives on short negative snippets (to 10%+ on 167 clusters, and
-            27.5% at 2,361 clusters). Raising the Tier 2 confidence threshold to <strong>0.59</strong>
+            tiers to 0.50 pushed false positives on short negative snippets to 12.5% (5/40, vs. 5.0%
+            at 0.59) on 167 clusters, and 27.5% (11/40) at 2,361 clusters. Raising the Tier 2 confidence
+            threshold to <strong>0.59</strong>
             (while keeping 0.50 for canonical cards and leaving scores/rank ordering untouched) restores the
             target &le;5% false-positive rate.
           </li>
@@ -399,9 +401,11 @@
 
         <div class="paper-table-block">
           <p class="paper-table-cap">
-            <strong>Table 2 · Live retrieval benchmark across splits.</strong> Hydrated directly from
-            <code>data.json</code>. Only the <code>paraphrase</code> split (which avoids canonical card
-            vocabulary) measures genuine generalization beyond keyword matching.
+            <strong>Table 2 · Live retrieval benchmark across positive splits.</strong> Hydrated directly
+            from <code>data.json</code> for the <code>paraphrase</code> and <code>lexical</code> splits.
+            Only <code>paraphrase</code> (which avoids canonical card vocabulary) measures genuine
+            generalization beyond keyword matching; abstention rates on <code>negative</code> live in
+            Table 2b.
           </p>
           <div class="paper-table-wrap">
             <table class="paper-table" id="paper-tbl-bench" aria-label="Live retrieval benchmark table">
@@ -421,7 +425,30 @@
 
         <div class="paper-table-block">
           <p class="paper-table-cap">
-            <strong>Table 2b · Long-file abstention check (<code>negative_long</code>).</strong> Fixed-topic
+            <strong>Table 2b · Short-snippet abstention check (<code>negative</code>).</strong> Hydrated
+            directly from <code>data.json</code>. Reports false-positive rates (confident hits on code
+            where no canonical invariant applies) under canonical-only, dual-threshold default, and
+            single-threshold ablation cutoffs.
+          </p>
+          <div class="paper-table-wrap">
+            <table class="paper-table" id="paper-tbl-neg" aria-label="Short-snippet negative abstention and FPR table">
+              <thead>
+                <tr>
+                  <th scope="col">Configuration</th>
+                  <th scope="col" class="num">Threshold</th>
+                  <th scope="col" class="num">FPR (95% CI)</th>
+                  <th scope="col" class="num">False positives</th>
+                  <th scope="col" class="num">Max top score</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="5">Loading negative-split table…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="paper-table-block">
+          <p class="paper-table-cap">
+            <strong>Table 2c · Long-file abstention check (<code>negative_long</code>).</strong> Fixed-topic
             unrelated files queried in 25–200 line windows verify that length normalization flattens false
             positives while disabling it (<code>No length norm</code>) breaks abstention.
           </p>
@@ -443,13 +470,13 @@
           </div>
         </div>
 
-        <h3 id="cve-blind">3.3 External Blind CVE Evaluation &amp; Post-Mortem (<code>benchmarks/cve_corpus/</code>)</h3>
+        <h3 id="cve-blind">3.2 External Blind CVE Evaluation &amp; Post-Mortem (<code>benchmarks/cve_corpus/</code>)</h3>
         <p>
           Self-authored benchmark fixtures can overstate performance. To measure real-world utility without
           bias, PR #36 collected every GitHub-reviewed security advisory linking a fix commit:
           <strong>38,230 advisories</strong> (33,440 distinct CVEs), yielding <strong>21,091 fix-linked
-          commits across 5,979 repositories</strong>, with <strong>26,719 commit diffs</strong> archived
-          locally for pre-fix retrieval testing.
+          advisories</strong> (55.2%) covering <strong>26,864 unique commits across 5,979 repositories</strong>,
+          with <strong>26,719 commit diffs</strong> archived locally (99.5%) for pre-fix retrieval testing.
         </p>
 
         <div class="paper-callout limit">
@@ -458,10 +485,12 @@
             Our first blind evaluation ("Method 1") reported low recall@1 (0.129) alongside a 53.4%
             false-positive rate on unlabelled commits — and subsequent review caught six methodological bugs
             in Method 1: duplicate commit-CWE counting (34,166 rows for 26,719 commits), mismatched CWE-to-card
-            mappings (only 4 CWE families genuinely mapped cleanly without stretch), taking changelog/test hunks
-            before filtering, and scoring unnormalized diffs against a 0.50 short-snippet cutoff.
-            Method 2 fixes commit deduplication, hunk filtering, strict 6-CWE card mapping (covering 2,436
-            advisory pairs), and shipped in PR #36 alongside PR #37's length normalization. Most importantly,
+            mappings (only 4 weakness classes / 6 CWEs mapped cleanly without stretch), no baseline comparison,
+            taking changelog/test hunks before filtering, an unreproducible abstention table, and blaming the
+            53.4% FPR on retrieval quality rather than scoring unnormalized diffs against a 0.50 short-snippet
+            cutoff. Method 2 fixes commit deduplication, hunk filtering, and strict 6-CWE card mapping
+            (covering 2,436 of 25,878 advisory–CWE pairs across 4 cards), and shipped in PR #36 alongside
+            PR #37's length normalization. Most importantly,
             the advisory breakdown proved why Tier 2 scaling is urgent: the top real-world vulnerability classes
             — <strong>XSS (2,740), path traversal (1,313), resource exhaustion (983), info exposure (929),
             and input validation (927)</strong> — still have no canonical Tier 1 card.
@@ -519,7 +548,7 @@
             <text x="587" y="71" fill="#64748b" font-size="10.5">Manual review only</text>
 
             <!-- Row 2: Stage 1 -->
-            <text x="14" y="109" fill="#6ee7b7" font-size="11" font-weight="700">STAGE 1 SCALING PIPELINE (BRANCH stage1-scale-tier2)</text>
+            <text x="14" y="109" fill="#6ee7b7" font-size="11" font-weight="700">STAGE 1 SCALING PIPELINE (MERGED IN PR #40 · PILOT OUT OF GIT)</text>
             <rect x="14" y="119" width="145" height="52" rx="8" fill="#06221c" stroke="#10b981" stroke-opacity="0.65" />
             <text x="24" y="140" fill="#f8fafc" font-size="12" font-weight="600">12-Worker Harvest</text>
             <text x="24" y="157" fill="#6ee7b7" font-size="10.5">645 repos &rarr; 169,919 preds</text>
@@ -549,16 +578,17 @@
             <strong>Figure 2 · Stage 1 scaling upgrade.</strong> Replacing sequential cloning, global
             TF-IDF/SVD, and in-memory HDBSCAN with parallel harvesting, length-sorted multi-process ONNX
             embeddings, and structural pre-deduplication + HNSW + Leiden lifted cluster yield 14.1&times;
-            and predicate coverage from ~51% to 87.32%.
+            and predicate coverage (incl. noise clusters) from 50.8% to 87.32% (35.1% to 84.94% non-Noise).
           </figcaption>
         </figure>
 
         <h3>4.2 Stage 1 Out-of-Git Experiment Results</h3>
         <p>
-          On branch <code>stage1-scale-tier2</code>, we implemented an optional <code>[scale]</code> pipeline
-          (<code>fastembed</code>, <code>hnswlib</code>, <code>igraph</code>, <code>leidenalg</code>) plus
-          stratified GitHub permissive repo discovery and ran an end-to-end 700-repo pilot stored out of Git
-          so <code>main</code> stays lightweight while the new corpus is evaluated:
+          Merged to <code>main</code> in PR #40, the optional <code>[scale]</code> pipeline
+          (<code>fastembed</code>, <code>hnswlib</code>, <code>igraph</code>, <code>leidenalg</code>) adds
+          stratified GitHub permissive repo discovery and parallel staged harvesting. We ran an end-to-end
+          700-repo manifest pilot (645 mined repositories) whose artifacts stay stored out of Git so
+          <code>main</code> remains lightweight while the new corpus is evaluated:
         </p>
 
         <div class="paper-table-block">
@@ -595,28 +625,40 @@
                   <td class="num">56&times; vs unsorted</td>
                 </tr>
                 <tr>
-                  <th scope="row">Tier 2 non-Noise clusters</th>
-                  <td class="num">167</td>
-                  <td class="num">2,361 (2,049 across &ge;5 repos)</td>
+                  <th scope="row">Tier 2 open (unmapped non-Noise) clusters</th>
+                  <td class="num">167 (6 linked, 59 noise)</td>
+                  <td class="num">2,361 (2,049 in &ge;5 repos)</td>
                   <td class="num">14.1&times;</td>
                 </tr>
                 <tr>
-                  <th scope="row">Clustered predicate coverage</th>
-                  <td class="num">50.8% (incl. noise)</td>
-                  <td class="num">87.32% (median 52, max 332)</td>
+                  <th scope="row">Clustered coverage (incl. noise clusters)</th>
+                  <td class="num">50.8% (35.1% non-Noise)</td>
+                  <td class="num">87.32% (84.94% non-Noise)</td>
                   <td class="num">+36.5 pts</td>
                 </tr>
                 <tr>
                   <th scope="row">Negative FPR at 0.59 / Single 0.50</th>
-                  <td class="num">0.050 / 0.100</td>
+                  <td class="num">0.050 (2/40) / 0.125 (5/40)</td>
                   <td class="num">0.050 (2/40) / 0.275 (11/40)</td>
-                  <td class="num">0.59 held!</td>
+                  <td class="num">0.59 held</td>
+                </tr>
+                <tr>
+                  <th scope="row">Paraphrase Recall@1 (<code>hybrid</code>, canonical only)</th>
+                  <td class="num">0.681 (indep. 0.604)</td>
+                  <td class="num">0.681 (indep. 0.604)</td>
+                  <td class="num">Unchanged</td>
                 </tr>
                 <tr>
                   <th scope="row">Paraphrase Recall@1 (<code>hybrid_with_clusters</code>)</th>
-                  <td class="num">0.681</td>
-                  <td class="num">0.458 (canonical-only: 0.681)</td>
-                  <td class="num">Needs labeling</td>
+                  <td class="num">0.500 (indep. 0.396)</td>
+                  <td class="num">0.458 (indep. 0.354)</td>
+                  <td class="num">&minus;0.042</td>
+                </tr>
+                <tr>
+                  <th scope="row">Paraphrase R@3 / R@5 / MRR (<code>hybrid_with_clusters</code>)</th>
+                  <td class="num">0.708 / 0.764 / 0.612</td>
+                  <td class="num">0.542 / 0.611 / 0.521</td>
+                  <td class="num">&minus;12/72, &minus;11/72, &minus;0.091</td>
                 </tr>
                 <tr>
                   <th scope="row">Quality &amp; ADR-7 license violations</th>
@@ -630,15 +672,25 @@
         </div>
 
         <div class="paper-callout finding">
-          <p class="paper-callout-title">Crucial Scaling Discovery · Why Paraphrase Recall@1 Dropped at 2,361 Clusters</p>
+          <p class="paper-callout-title">Crucial Scaling Discovery · Separating Baseline Displacement from 14&times; Scaling</p>
           <p>
-            Two things happened simultaneously when jumping from 167 to 2,361 Tier 2 clusters: first, our
-            <strong>0.59 cluster confidence threshold generalized cleanly</strong> — false positives on
-            <code>negative</code> stayed flat at 5.0% (and 2.5%–5.0% across 25–200 line <code>negative_long</code>
-            windows), while a naive 0.50 single threshold spiked to 27.5%. Second, <code>paraphrase</code>
-            Recall@1 dropped from 0.681 to 0.458 whenever Tier 2 was enabled because all 2,361 new clusters
-            currently carry noisy deterministic placeholder names (<code>Unreviewed: Bounded guard on ...</code>)
-            rather than curated semantic labels, pulling rank-1 slots away from the 20 canonical cards.
+            Comparing the two runs reveals two distinct effects alongside clean threshold calibration:
+            first, our <strong>0.59 cluster confidence threshold generalized cleanly</strong> — false positives
+            on <code>negative</code> stayed flat at 0.050 (2/40, and 2.5%–5.0% across 25–200 line
+            <code>negative_long</code> windows), whereas a single 0.50 threshold rose from 0.125 (5/40) at
+            167 clusters to 0.275 (11/40) at 2,361 clusters. Second, benchmark displacement must be split into
+            two steps because every fixture expects a canonical card: even on <code>main</code>, enabling the
+            <strong>167 curated Tier 2 clusters</strong> drops <code>paraphrase</code> Recall@1 from
+            <strong>0.681</strong> (canonical-only <code>hybrid</code>) to <strong>0.500</strong>
+            (and from 0.604 to 0.396 on the 48 unseen <code>independent</code> fixtures). Scaling from 167
+            curated clusters to <strong>2,361 unreviewed Leiden clusters</strong> (median size 52, max 332;
+            382 additional clusters flagged <code>Noise</code>) drops <code>hybrid_with_clusters</code>
+            Recall@1 further from <strong>0.500 to 0.458</strong> (<code>independent</code>: 0.396 to
+            <strong>0.354</strong>) and hits deeper ranks much harder — Recall@3 falls from
+            <strong>0.708 to 0.542</strong>, Recall@5 from <strong>0.764 to 0.611</strong>, and MRR from
+            <strong>0.612 to 0.521</strong> — because all 2,361 pilot clusters carry noisy deterministic
+            placeholder titles (<code>Unreviewed: Bounded guard on ...</code>) and compete directly with the
+            20 canonical cards without a tier tiebreak.
           </p>
         </div>
 
@@ -680,8 +732,8 @@
               <p>
                 Run the deterministic 15-sample cluster dumps from <code>cluster_review.py</code> through a
                 structured batch judge/labeler to reject single-idiom noise and replace placeholder
-                <code>Unreviewed:</code> titles with crisp semantic summaries and domain tags — fixing the
-                paraphrase Recall@1 dilution observed at 2,361 clusters — while auditing a stratified 200-cluster
+                <code>Unreviewed:</code> titles with crisp semantic summaries and domain tags — reducing the
+                paraphrase top-k dilution observed at 2,361 clusters — while auditing a stratified 200-cluster
                 sample per release.
               </p>
             </div>
@@ -748,22 +800,28 @@
           Every invariant, cluster, benchmark number, and Lean proof in <code>invariant-db</code> is backed by
           offline deterministic verification commands run in CI on every commit:
         </p>
-        <pre class="paper-code"><code># Lint, unit &amp; site tests, and Method-2 CVE unit tests
+        <pre class="paper-code"><code># Lint, unit &amp; site tests, and Method-2 CVE unit tests (separate pytest runs per CI)
 ruff check miner benchmarks .github/workflows/scripts
-pytest miner benchmarks
+pytest miner
+pytest benchmarks/cve_corpus
 
 # License, path-exclusion, and Lean binding integrity checks
 python -m invariant_miner.quality --data-dir data --check
-python -m invariant_miner.cli --data-dir data export-catalog --check
+invariant-db export-catalog --check
 python benchmarks/eval_recall.py --check-results
 cd lean &amp;&amp; lake build --wfail
 
 # Stage 1 scaling pipeline (requires optional [scale] extra; outputs out of Git)
 pip install -e "./miner[dev,scale]"
 python -m invariant_miner.harvest --discover-manifest ../scaled/manifest.json --target-repos 700
-python -m invariant_miner.harvest --manifest ../scaled/manifest.json --workers 12 --stage harvest ...
-python -m invariant_miner.harvest --embedding-backend fastembed --stage embed ...
-python -m invariant_miner.harvest --cluster-algorithm leiden --min-repos 2 --stage cluster ...</code></pre>
+python -m invariant_miner.harvest --manifest ../scaled/manifest.json --clones-dir ../scaled/clones \
+  --data-dir ../scaled/data --db-out ../scaled/invariant-db-scaled.duckdb --workers 12 --stage harvest
+python -m invariant_miner.harvest --data-dir ../scaled/data --embeddings-dir ../scaled/embeddings \
+  --db-out ../scaled/invariant-db-scaled.duckdb --embedding-backend fastembed \
+  --embedding-model sentence-transformers/all-MiniLM-L6-v2 --stage embed
+python -m invariant_miner.harvest --data-dir ../scaled/data --embeddings-dir ../scaled/embeddings \
+  --db-out ../scaled/invariant-db-scaled.duckdb --cluster-algorithm leiden \
+  --min-cluster-size 5 --min-repos 2 --min-distinct-exprs 3 --stage cluster</code></pre>
       </section>
     </article>
   </main>

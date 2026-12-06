@@ -48,11 +48,18 @@ _STRUCTURAL_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+_MIN_TOKEN_SUPPORT_DENOM = 10  # >= 10% cluster support (tiny clusters <= 10 accept 1 hit)
+_MIN_OP_SUPPORT_DENOM = 4  # >= 25% of sample_exprs must contain an operator cue
+_WORD_TO_OP_WEIGHT = 4  # exact integer weight for word_share + 0.25 * op_share
+
+
 class DeterministicClusterSynthesizer:
     """Rule-based placeholder labeller used until a cluster has been reviewed.
 
     It only looks at whole name tokens and at operators, never at substrings of identifiers
-    (so `borrow_rate` does not make a cluster "rate limiting"). Its labels are prefixed
+    (so `borrow_rate` does not make a cluster "rate limiting"). Cues are scored by cluster
+    frequency with a minimum support floor rather than first-match over the token union so
+    a stray token in a large Leiden cluster cannot hijack the label. Its labels are prefixed
     `Unreviewed:`; curated labels, noise tags and canonical links come from the reviewed label
     file applied by `cluster_review.apply_cluster_labels`.
     """
@@ -64,26 +71,60 @@ class DeterministicClusterSynthesizer:
         sample_exprs: list[str],
         source_kinds: list[str],
     ) -> dict[str, Any]:
-        """Synthesize placeholder metadata from name-token frequency and operators."""
+        """Synthesize placeholder metadata from frequency-weighted name tokens and operators.
+
+        Identifier cues require at least 10% support relative to cluster scale
+        (``max(len(source_kinds), top_token_count, 1)``), so tiny clusters (1-10 members)
+        still match on a single whole token while stray hits in large clusters are ignored.
+        Operator cues require at least 25% support across ``sample_exprs`` and are weighted
+        at 0.25x identifier share. Ties break deterministically by ``_STRUCTURAL_RULES``
+        order, falling back to ``"Bounded"`` when no rule passes the support floor.
+        ``domain_hints`` are filtered by the same 10% token support floor and ranked by
+        descending token frequency (breaking ties by ``DOMAIN_SIGNAL_KEYWORDS`` order),
+        falling back to ``["general"]``.
+        """
         var_counts = Counter(member_vars)
         top_vars = [v for v, _ in var_counts.most_common(4)]
-        var_set = set(member_vars)
-        joined = " ".join(sample_exprs).lower()
+        cue_counts = Counter(v.lower() for v in member_vars)
+        top_count = cue_counts.most_common(1)[0][1] if cue_counts else 0
+        cluster_scale = max(len(source_kinds), top_count, 1)
+
+        lowered_exprs = [expr.lower() for expr in sample_exprs]
+        n_samples = len(lowered_exprs)
+        sample_scale = max(n_samples, 1)
 
         structural_hint = "Bounded"
+        best_score = 0
         for pattern, cues in _STRUCTURAL_RULES:
             word_cues = {c for c in cues if c.isidentifier()}
             symbol_cues = [c for c in cues if not c.isidentifier()]
-            if var_set.intersection(word_cues) or any(c in joined for c in symbol_cues):
-                structural_hint = pattern
-                break
 
-        domains: list[str] = []
-        for dom, kws in DOMAIN_SIGNAL_KEYWORDS.items():
-            if var_set.intersection(kws):
-                domains.append(dom)
-        if not domains:
-            domains = ["general"]
+            word_hits = sum(cue_counts[c] for c in word_cues)
+            if word_hits * _MIN_TOKEN_SUPPORT_DENOM < cluster_scale:
+                word_hits = 0
+
+            op_hits = 0
+            if symbol_cues and n_samples:
+                matched_samples = sum(
+                    1 for expr in lowered_exprs if any(sym in expr for sym in symbol_cues)
+                )
+                if matched_samples * _MIN_OP_SUPPORT_DENOM >= n_samples:
+                    op_hits = matched_samples
+
+            # Exact integer scaling of (word_hits / cluster_scale) + 0.25 * (op_hits / n_samples)
+            # avoids float drift so ties break deterministically by _STRUCTURAL_RULES order.
+            score = _WORD_TO_OP_WEIGHT * word_hits * sample_scale + op_hits * cluster_scale
+            if score > best_score:
+                best_score = score
+                structural_hint = pattern
+
+        domain_scores: list[tuple[int, int, str]] = []
+        for idx, (dom, kws) in enumerate(DOMAIN_SIGNAL_KEYWORDS.items()):
+            hits = sum(cue_counts[k] for k in set(kws))
+            if hits > 0 and hits * _MIN_TOKEN_SUPPORT_DENOM >= cluster_scale:
+                domain_scores.append((-hits, idx, dom))
+        domain_scores.sort()
+        domains = [dom for _, _, dom in domain_scores[:4]] or ["general"]
 
         kind_summary = ", ".join(k for k, _ in Counter(source_kinds).most_common(2))
         var_desc = ", ".join(top_vars[:3]) if top_vars else "state fields"
@@ -96,7 +137,7 @@ class DeterministicClusterSynthesizer:
             "label": label[:120],
             "summary": summary,
             "structural_hint": structural_hint,
-            "domain_hints": domains[:4],
+            "domain_hints": domains,
         }
 
 
@@ -123,9 +164,23 @@ def dedupe_for_clustering(
     repo_ids: Sequence[str],
     norm_exprs: Sequence[str],
     mat: np.ndarray,
+    *,
+    variable_names: Sequence[Sequence[str]] | None = None,
 ) -> DeduplicatedSignatures:
-    """Collapse identical normalized expressions into unit-norm centroid buckets."""
+    """Collapse identical normalized expressions into unit-norm centroid buckets.
+
+    Under ADR-7, non-permissive repositories store identifier-abstracted shapes in
+    ``normalized_expr`` (replacing project identifiers with positional placeholders
+    ``v1``, ``v2``, ...), so semantically distinct predicates can share the same expression
+    text. Pass ``variable_names`` to include each row's sorted unique lowercase identifier
+    tokens (tab-separated) in the bucket key and avoid collapsing unrelated ADR-7 shapes.
+    """
     del pred_ids, repo_ids  # kept on signature for future stratified dedupe keys
+    if variable_names is not None and len(variable_names) != len(norm_exprs):
+        raise ValueError(
+            f"variable_names length ({len(variable_names)}) does not match "
+            f"norm_exprs length ({len(norm_exprs)})"
+        )
     if len(norm_exprs) == 0:
         return DeduplicatedSignatures(
             keys=[],
@@ -138,6 +193,13 @@ def dedupe_for_clustering(
         key = " ".join((expr or "").strip().lower().split())
         if not key:
             key = f"__empty_{idx}"
+        elif variable_names is not None:
+            tokens = sorted(
+                {tok.strip().lower() for tok in variable_names[idx] if tok and tok.strip()}
+            )
+            if tokens:
+                # Tab cannot appear in whitespace-collapsed `key`, keeping keys collision-free.
+                key = f"{key}\t{','.join(tokens)}"
         groups.setdefault(key, []).append(idx)
 
     keys = sorted(groups)
@@ -277,6 +339,7 @@ def cluster_predicates_leiden(
             predicate_id,
             repo_id,
             source_kind,
+            raw_expression,
             COALESCE(raw_expression, normalized_expr) AS expr_text,
             COALESCE(normalized_expr, raw_expression) AS norm_text,
             variable_names,
@@ -303,12 +366,16 @@ def cluster_predicates_leiden(
     pred_ids = [r[0] for r in rows]
     repo_ids = [r[1] for r in rows]
     source_kinds = [r[2] for r in rows]
-    exprs = [r[3] or "" for r in rows]
-    norm_exprs = [r[4] or "" for r in rows]
-    var_lists = [r[5] or [] for r in rows]
-    mat = _normalize_matrix(np.array([r[6] for r in rows], dtype=np.float32))
+    exprs = [r[4] or "" for r in rows]
+    norm_exprs = [r[5] or "" for r in rows]
+    var_lists = [r[6] or [] for r in rows]
+    mat = _normalize_matrix(np.array([r[7] for r in rows], dtype=np.float32))
 
-    dedup = dedupe_for_clustering(pred_ids, repo_ids, norm_exprs, mat)
+    # Disambiguate ADR-7 identifier-abstracted rows (`raw_expression IS NULL`) by their
+    # identifier bag while preserving expression-only dedupe for permissive rows.
+    has_abstracted = any(r[3] is None for r in rows)
+    dedup_vars = [r[6] or [] if r[3] is None else () for r in rows] if has_abstracted else None
+    dedup = dedupe_for_clustering(pred_ids, repo_ids, norm_exprs, mat, variable_names=dedup_vars)
     n_sigs = len(dedup.keys)
     dim = int(dedup.sig_matrix.shape[1]) if n_sigs else 0
 
@@ -430,7 +497,19 @@ def assign_to_existing_clusters(
     threads: int = 0,
     seed: int = 42,
 ) -> dict[str, int]:
-    """Attach unclustered predicates to nearest non-Noise cluster centroids above threshold."""
+    """Attach unclustered predicates to nearest non-Noise cluster centroids above threshold.
+
+    Incremental assignment intentionally keeps each cluster's existing ``cluster_id``
+    (unlike full re-clustering, which hashes the full member set so reviewed labels never
+    silently apply to a different membership) and does not recompute stored centroids; it
+    only appends ``cluster_memberships`` rows and increments ``member_count``. Run full
+    re-clustering when centroids should be refreshed or IDs re-derived from new members.
+
+    Raises:
+        ImportError: If the optional ``[scale]`` dependency ``hnswlib`` is missing.
+        ValueError: If stored cluster centroids or unclustered predicate embeddings have
+            empty, inconsistent, or mismatched dimensions.
+    """
     try:
         import hnswlib
     except ImportError as exc:
@@ -463,10 +542,33 @@ def assign_to_existing_clusters(
     if not cluster_rows or not unclustered:
         return {"assigned": 0, "unassigned": len(unclustered)}
 
+    centroid_dims = {len(r[1]) for r in cluster_rows}
+    if len(centroid_dims) > 1:
+        raise ValueError(
+            f"Inconsistent stored cluster centroid dimensions: {sorted(centroid_dims)}"
+        )
+    dim = next(iter(centroid_dims))
+    if dim == 0:
+        raise ValueError("Stored cluster centroids cannot be empty (dimension 0)")
+
+    query_dims = {len(r[1]) for r in unclustered}
+    if len(query_dims) > 1:
+        raise ValueError(
+            f"Inconsistent unclustered predicate embedding dimensions: {sorted(query_dims)} "
+            f"(expected {dim} to match stored cluster centroids)"
+        )
+    q_dim = next(iter(query_dims))
+    if q_dim != dim:
+        raise ValueError(
+            f"Embedding dimension mismatch: stored cluster centroids have dimension {dim}, "
+            f"but unclustered predicate embeddings have dimension {q_dim}"
+        )
+
     cids = [r[0] for r in cluster_rows]
     counts = {r[0]: int(r[2]) for r in cluster_rows}
     centroids = _normalize_matrix(np.array([r[1] for r in cluster_rows], dtype=np.float32))
-    dim = int(centroids.shape[1])
+    q_ids = [r[0] for r in unclustered]
+    q_vecs = _normalize_matrix(np.array([r[1] for r in unclustered], dtype=np.float32))
 
     index = hnswlib.Index(space="cosine", dim=dim)
     index.init_index(
@@ -480,8 +582,6 @@ def assign_to_existing_clusters(
     index.add_items(centroids, list(range(len(cids))))
     index.set_ef(max(50, min(200, len(cids))))
 
-    q_ids = [r[0] for r in unclustered]
-    q_vecs = _normalize_matrix(np.array([r[1] for r in unclustered], dtype=np.float32))
     nn_idx, nn_dist = index.knn_query(q_vecs, k=1)
 
     new_memberships: list[tuple[str, str, float]] = []

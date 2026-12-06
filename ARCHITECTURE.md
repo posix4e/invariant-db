@@ -11,12 +11,13 @@ This document describes the design and what the code does. It contains no corpus
 ```text
 data/corpus_manifest.json
    curated list of public repositories, each pinned to a commit, with path exclusions
+   (optional stratified GitHub discovery via `sampler.discover_permissive_repos` / `--discover-manifest`)
    │
    ▼
-[1. Harvest]  clone at the pinned commit, record the SPDX license ──► repos
+[1. Harvest]  clone at the pinned commit (sequential or `--workers N`), record SPDX license ──► repos
    │
    ▼
-[2. Extractors + bug-fix diff miner + filters]
+[2. Extractors (`extractors/`) + bug-fix diff miner + filters]
    │  - Captures whole assertions, early-exit guards (stored as the negated condition),
    │    specification clauses (requires / ensures / invariant, TLA+, CVL), SQL constraints,
    │    property-test bodies, and guards added by bug-fix commits
@@ -29,8 +30,13 @@ mined_predicates (raw_expression?, normalized_expr, context_snippet?, variable_n
    │
    ▼
 [3. Embedding + clustering]
-   │  - A text card per predicate is embedded locally: TF-IDF followed by truncated SVD
-   │  - HDBSCAN runs directly on those vectors; there is no separate projection step
+   │  - Default (zero-extra; used for `data/`, release builds and core CI):
+   │    TF-IDF + truncated SVD (`lsa`) followed directly by HDBSCAN (`hdbscan`)
+   │  - Optional `[scale]` extra (`fastembed`, `hnswlib`, `igraph`, `leidenalg`):
+   │    dense ONNX embeddings (`--embedding-backend fastembed`, default
+   │    `sentence-transformers/all-MiniLM-L6-v2`), structural pre-deduplication,
+   │    cosine HNSW k-NN graph and Leiden community detection (`--cluster-algorithm leiden`,
+   │    plus incremental `assign_to_existing_clusters`)
    │  - Each cluster gets a rule-based label, structural_hint and domain_hints
    ▼
 invariant_clusters ◄──► cluster_memberships            [Tier 2: empirical evidence]
@@ -46,11 +52,11 @@ canonical_invariants ◄──► invariant_cluster_links      [Tier 1: curated 
    ├──► [5a. Markdown exporter]        ──► catalog/
    ├──► [5b. CLI + stdio MCP + Skill]  ──► v_agent_invariant_catalog, v_agent_unmapped_clusters
    ├──► [5c. Lean cross-check]         ──► lean_bindings ◄──► lean/InvariantDB/
-   ├──► [5d. Site builder]             ──► web/ ──► GitHub Pages
+   ├──► [5d. Site builder]             ──► web/ (explorer + paper.html + data.json) ──► GitHub Pages
    └──► [5e. Release workflow]         ──► DuckDB file + embedding Parquet on GitHub Releases
 ```
 
-Steps 1 to 3 are run by `python -m invariant_miner.harvest`; step 4 by `invariant-db dump-clusters` and `invariant-db apply-cluster-labels`. The labels produced by step 3 are heuristics (keyword rules over variable names and sample expressions) and are only a starting point for step 4. The code also contains an optional LLM-backed labeller behind the same interface; the harvest does not use it.
+Steps 1 to 3 are run by `python -m invariant_miner.harvest`, either all at once (`--stage all`, default) or as separate resumable stages (`--stage harvest|embed|cluster` against a persistent `--db-out` DuckDB file), with optional parallel repository mining (`--workers N`, `--no-keep-clones`) and manifest generation (`--discover-manifest`). When omitted on the CLI, `harvest` resolves algorithm-specific clustering defaults: `min_cluster_size=12, min_repos=1, min_distinct_exprs=1` for default `hdbscan`, and `min_cluster_size=5, min_repos=2, min_distinct_exprs=3` (with `k_neighbors=20`, `min_similarity=0.78`, `resolution=1.5`) for `leiden`. The committed `data/` snapshot, release builds and core CI use only the zero-extra `lsa` + `hdbscan` path. Step 4 is run by `invariant-db dump-clusters` and `invariant-db apply-cluster-labels`. The labels produced by step 3 are heuristics (`DeterministicClusterSynthesizer`, scoring keyword cues over cluster variables and sample expressions) and are only a starting point for step 4. The code also contains an optional LLM-backed labeller behind the same interface; the harvest does not use it. Regardless of which embedding or clustering backend built Tier 2, CLI and MCP retrieval remain offline lexical BM25 (ADR-3).
 
 ---
 
@@ -71,17 +77,17 @@ The mining, clustering, and formalization taxonomy is grounded in five lines of 
 | # | Area | Decision |
 | --- | --- | --- |
 | **ADR-1** | **Two-Tier Catalog Ontology** | Keep two tiers. Tier 1 is `canonical_invariants`: a small curated set, each entry with Lean bindings that CI checks. Tier 2 is the open set of empirical `invariant_clusters`, queryable through `v_agent_unmapped_clusters` as informal evidence before formalization. Curation happens in the JSONL files under `data/canonical/` and in the reviewed cluster label file; clusters marked `Noise` appear in neither agent view. |
-| **ADR-2** | **Model-Agnostic Vectors** | `embedding` and `centroid` columns are `FLOAT[]` so the embedding model can change without a schema change. Vectors are not stored in git; they are computed by the pipeline and shipped as release Parquet files. If a table grows past roughly 50k rows, materialize a fixed-dimension `FLOAT[D]` projection and index it with DuckDB's `vss` HNSW index (`query.materialize_vss_table`). |
-| **ADR-3** | **Local-First Lexical Retrieval** | `query-by-code` is a lexical ranker: it extracts identifier and type tokens from the query (the Autogram idea) and scores Tier 1 and Tier 2 cards with a **BM25 scorer implemented in Python** (`invariant_miner.query`), normalizing BM25 evidence by query size (`_length_scale`, `QUERY_SIZE_REFERENCE = 8.0`) so longer files do not inflate confidence, and applying tier-specific confidence bars (`0.5` canonical vs `0.59` for Tier 2 clusters). DuckDB's FTS extension is not used. Nothing calls an LLM or an embedding model at query time. **Vectors are optional and API-only**: `hybrid_query(query_embedding=...)` adds cosine similarity when the caller supplies a query vector in the same space as hydrated embeddings. The CLI and the MCP server never embed a query, so they are lexical only. |
+| **ADR-2** | **Model-Agnostic Vectors & Pluggable Clustering** | `embedding` and `centroid` columns are `FLOAT[]` (paired with `embedding_model`) so the embedding model can change without a schema change. `embeddings.create_embedding_provider` supports the default zero-extra `lsa` backend (local TF-IDF + truncated SVD) and the optional `[scale]` `fastembed` ONNX backend (defaulting to `DEFAULT_FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"`; `min_similarity` should be recalibrated if switching models). Likewise, `clustering.cluster_predicates` supports default `hdbscan` and optional `[scale]` `leiden` (structural pre-deduplication, `hnswlib` cosine k-NN graph, `igraph`/`leidenalg` community detection), plus incremental `assign_to_existing_clusters`. Vectors are not stored in git; release builds compute `lsa` vectors and ship them as release Parquet files. If a table grows past roughly 50k rows, materialize a fixed-dimension `FLOAT[D]` projection and index it with DuckDB's `vss` HNSW index (`query/vss.py`, re-exported as `query.materialize_vss_table`). |
+| **ADR-3** | **Local-First Lexical Retrieval** | `query-by-code` is a lexical ranker: it extracts identifier and type tokens from the query (the Autogram idea) and scores Tier 1 and Tier 2 cards with a **BM25 scorer implemented in Python** (`invariant_miner.query/` package: `query/bm25.py` defines `_length_scale`, `QUERY_SIZE_REFERENCE = 8.0`, and the confidence bars; `query/ranker.py` implements `hybrid_query` and `suggest_invariants`), normalizing BM25 evidence by query size so longer files do not inflate confidence, and applying tier-specific confidence bars (`0.5` canonical vs `0.59` for Tier 2 clusters). DuckDB's FTS extension is not used. Nothing calls an LLM or an embedding model at query time—even when the `[scale]` extra is installed for offline clustering. **Vectors are optional and API-only**: `hybrid_query(query_embedding=...)` adds cosine similarity when the caller supplies a query vector in the same space as hydrated embeddings. The CLI and the MCP server never embed a query, so they are lexical only. |
 | **ADR-4** | **Relational + Functional Lean Core** | Keep relational `TransitionSystem` as the universal Layer 1 foundation (it covers nondeterministic protocols), paired with first-class deterministic `FuncSystem` (`Option State`) and `ExceptSystem` (`Except Err State`) adapters (`.toTransitionSystem`, `.isInductive_of_exec`, `.isInvariant_of_exec`) in `InvariantDB.Core`. |
 | **ADR-5** | **Lean 4 `module` System & Import Hygiene** | Use Lean 4's `module` system (`module`, `public import`, `@[expose] public section`) in every `InvariantDB` file. Keep `InvariantDB.Core.TransitionSystem` free of Mathlib, and use targeted Mathlib imports (never `import Mathlib`) in `Patterns` and `Domains`. CI builds with `lake build --wfail`, so a warning fails the build. |
 | **ADR-6** | **Corpus Selection & Filtering** | See [ADR-6 in detail](#adr-6-in-detail-what-is-and-is-not-filtered). |
 | **ADR-7** | **License Policy** | See [ADR-7 in detail](#adr-7-in-detail-license-policy). |
-| **ADR-8** | **Git vs. Release Split & Agent Packaging** | Version every non-embedding table in git (curated JSONL + mined Parquet) so that `git clone` gives a complete, offline-queryable catalog. Publish a prebuilt DuckDB file and the embedding Parquet files on GitHub Releases, built by CI from the tagged commit (`release.yml`), never uploaded by hand. Distribute agent access as a local-first Python CLI (JSON), a stdio MCP server and a bundled Agent Skill. |
+| **ADR-8** | **Git vs. Release Split & Agent Packaging** | Version every non-embedding table in git (curated JSONL + mined Parquet) so that `git clone` gives a complete, offline-queryable catalog. Keep heavy scaling dependencies (`fastembed`, `hnswlib`, `igraph`, `leidenalg`) strictly behind the optional `[scale]` extra (`pip install -e "./miner[scale]"`) outside `miner/constraints.txt`, core CI and release builds, and keep large external pilot outputs out of git. Publish a prebuilt DuckDB file and the default `lsa` embedding Parquet files on GitHub Releases, built by CI from the tagged commit (`release.yml`), never uploaded by hand. Distribute agent access as a local-first Python CLI (JSON), a stdio MCP server and a bundled Agent Skill. |
 
 ### ADR-6 in detail: what is and is not filtered
 
-The corpus is the list in `data/corpus_manifest.json`: repositories chosen by hand to cover the target domains, each pinned to a commit. It is a curated seed list, not a random or stratified sample, so frequencies in the corpus say nothing about software in general.
+The committed corpus is the list in `data/corpus_manifest.json`: repositories chosen by hand to cover the target domains, each pinned to a commit. It is a curated seed list, not a random or stratified sample, so frequencies in the corpus say nothing about software in general. (For larger out-of-git harvests, `sampler.discover_permissive_repos` / `python -m invariant_miner.harvest --discover-manifest` generates a stratified manifest of permissive GitHub repositories seeded from a baseline manifest.)
 
 Filtered out before a row is stored:
 
@@ -95,7 +101,7 @@ Not filtered:
 
 - **Duplicates across repositories.** The same normalized expression in two repositories is two rows.
 - **Relevance.** Extraction is syntactic. Nothing judges whether a captured guard is an application invariant; that judgement is made per cluster in review, where clusters are either labelled or marked `Noise`.
-- **Unclustered and `Noise` rows.** Predicates that HDBSCAN leaves unclustered, and members of `Noise` clusters, stay in `mined_predicates`. They are reachable with SQL but through neither agent view.
+- **Unclustered and `Noise` rows.** Predicates left unclustered (by HDBSCAN, or by Leiden's cluster-size and cross-repo gates), and members of `Noise` clusters, stay in `mined_predicates`. They are reachable with SQL but through neither agent view.
 - **Source kinds are not reweighted.** No source kind is over- or under-sampled; the preference order above only decides which duplicate survives.
 
 `python -m invariant_miner.quality --data-dir data --check` re-measures these properties on the committed snapshot (declaration-only rows, dropped relations, unbalanced captures, test-path guards, within-repository duplicates, one repository dominating the corpus, and more) and fails CI on any violation.
@@ -194,7 +200,7 @@ What "checked in CI" therefore means for a binding: the declaration exists, is o
 
 ### `pages.yml`: gated deployment
 
-The site is not deployed on push. The workflow is triggered when either validation workflow completes on `main`, looks up the latest run of both validation workflows for that exact commit, and builds and deploys that commit only if both succeeded and it is still the tip of `main`.
+The site is not deployed on push. The workflow is triggered when either validation workflow completes on `main`, looks up the latest run of both validation workflows for that exact commit, and builds and deploys that commit only if both succeeded and it is still the tip of `main`. `invariant-db build-site` (`site_builder.build_site`) bundles every static file under `web/`—including both the catalog explorer (`web/index.html`) and the interactive technical paper (`web/paper.html`, `web/paper.js`)—alongside the generated `data.json`.
 
 ### `release.yml`: data releases
 

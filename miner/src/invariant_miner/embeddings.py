@@ -15,7 +15,10 @@ from sklearn.preprocessing import normalize
 
 from invariant_miner.db import stage_update
 
-DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
+# Matches the Stage 1 pilot where Leiden `min_similarity=0.78` was calibrated;
+# recalibrate `min_similarity` if switching to a more anisotropic model like
+# `BAAI/bge-small-en-v1.5`.
+DEFAULT_FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 
 class EmbeddingProvider(Protocol):

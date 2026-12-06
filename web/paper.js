@@ -172,39 +172,49 @@
             );
           }
         }
-        const neg = bench.splits.negative;
-        if (neg && neg.methods) {
-          for (const mKey of ["hybrid", "hybrid_with_clusters"]) {
-            const entry = neg.methods[mKey];
-            if (!entry) continue;
-            const ci = entry.false_positive_rate_ci95 || [null, null];
-            const label =
-              mKey === "hybrid"
-                ? `negative (${fmtInt(neg.num_tasks)}) · Canonical FPR`
-                : `negative (${fmtInt(neg.num_tasks)}) · With Tier 2 FPR (thresh ${bench.cluster_confidence_threshold})`;
-            tbody.appendChild(
-              el("tr", {}, [
-                el("th", { scope: "row", text: label }),
-                el("td", { class: "num", text: `${fmtRate(entry.false_positive_rate)} (${fmtRate(ci[0])}–${fmtRate(ci[1])})` }),
-                el("td", { class: "num", text: `${fmtInt(entry.false_positives)} / ${fmtInt(entry.num_tasks)}` }),
-                el("td", { class: "num", text: `max ${fmtRate(entry.max_top_score)}` }),
-                el("td", { class: "num", text: "—" }),
-              ])
-            );
-          }
-          if (neg.single_threshold) {
-            const st = neg.single_threshold;
-            const ci = st.false_positive_rate_ci95 || [null, null];
-            tbody.appendChild(
-              el("tr", {}, [
-                el("th", { scope: "row", text: `negative (${fmtInt(neg.num_tasks)}) · With Tier 2 at single ${bench.confidence_threshold}` }),
-                el("td", { class: "num", text: `${fmtRate(st.false_positive_rate)} (${fmtRate(ci[0])}–${fmtRate(ci[1])})` }),
-                el("td", { class: "num", text: `${fmtInt(st.false_positives)} / ${fmtInt(st.num_tasks)}` }),
-                el("td", { class: "num", text: "ablation" }),
-                el("td", { class: "num", text: "—" }),
-              ])
-            );
-          }
+      }
+    }
+
+    const negTbl = document.getElementById("paper-tbl-neg");
+    if (negTbl) {
+      const tbody = negTbl.querySelector("tbody");
+      clear(tbody);
+      const neg = bench && bench.splits && bench.splits.negative;
+      if (!neg || !neg.methods) {
+        tbody.appendChild(
+          el("tr", {}, [el("td", { colspan: "5", text: "No negative-split data in this build." })])
+        );
+      } else {
+        const negRows = [
+          {
+            entry: neg.methods.hybrid,
+            label: `negative (${fmtInt(neg.num_tasks)}) · Canonical only (hybrid)`,
+            threshold: String(bench.confidence_threshold),
+          },
+          {
+            entry: neg.methods.hybrid_with_clusters,
+            label: `negative (${fmtInt(neg.num_tasks)}) · With Tier 2 (CLI default)`,
+            threshold: `${bench.confidence_threshold} / ${bench.cluster_confidence_threshold}`,
+          },
+          {
+            entry: neg.single_threshold,
+            label: `negative (${fmtInt(neg.num_tasks)}) · With Tier 2 (single-threshold ablation)`,
+            threshold: `${bench.confidence_threshold} (both)`,
+          },
+        ];
+        for (const { entry, label, threshold } of negRows) {
+          if (!entry) continue;
+          const ci = entry.false_positive_rate_ci95 || [null, null];
+          const maxScore = typeof entry.max_top_score === "number" ? fmtRate(entry.max_top_score) : "—";
+          tbody.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "row", text: label }),
+              el("td", { class: "num", text: threshold }),
+              el("td", { class: "num", text: `${fmtRate(entry.false_positive_rate)} (${fmtRate(ci[0])}–${fmtRate(ci[1])})` }),
+              el("td", { class: "num", text: `${fmtInt(entry.false_positives)} / ${fmtInt(entry.num_tasks)}` }),
+              el("td", { class: "num", text: maxScore }),
+            ])
+          );
         }
       }
     }
