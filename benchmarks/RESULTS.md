@@ -72,7 +72,7 @@ The top 3 hybrid results contain an expected exception keyword on 1.000 of these
 | Keyword overlap baseline (same card text and identifier splitting) | 0.125 (0.07–0.22) | 0.292 | 0.403 | 0.252 |
 | BM25 only (no concept lexicon) | 0.208 (0.13–0.32) | 0.361 | 0.458 | 0.300 |
 | Hybrid: BM25 + concept lexicon, canonical tier (`--no-clusters`) | 0.681 (0.57–0.78) | 0.875 | 0.917 | 0.780 |
-| Hybrid incl. Tier 2 clusters (CLI/MCP default) | 0.500 (0.39–0.61) | 0.708 | 0.764 | 0.612 |
+| Hybrid incl. Tier 2 clusters (CLI/MCP default) | 0.583 (0.47–0.69) | 0.764 | 0.806 | 0.684 |
 | Hybrid + card-fitted LSA vectors (Python API only) | 0.486 (0.37–0.60) | 0.833 | 0.903 | 0.670 |
 
 By fixture source. Only the `independent` row was unseen while the lexicon was
@@ -93,7 +93,7 @@ An earlier threshold of 0.4 was fixed from the 16 `maintainer` and `auditor` neg
 
 Tier 2 has a stricter threshold because of how many clusters there are. The default query path (CLI and MCP) ranks the 167 unmapped clusters together with the 20 canonical cards, and `no_confident_match` depends on the best score among all of them. The best of that many incidental scores is higher than the best of the canonical cards alone, so with one threshold for both tiers the default path was confident on unrelated code more often than the canonical tier; the "0.5 for both tiers" columns below show by how much.
 
-How the Tier 2 threshold was chosen: the lowest two-decimal score, not below the canonical threshold, at which at most 5% of the negative split gets a confident hit from either tier while canonical hits keep the canonical threshold (40 fixtures, 1 of which the canonical tier already gets wrong). On this run that rule gives 0.59; the value compiled into `invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` is 0.59. Choosing it without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. It changes the `confident` flag of cluster hits and nothing else: scores and ranks are the same with either threshold. Like the canonical threshold it is an in-sample choice, and it depends on the number of clusters, so it has to be rechecked when the mined data is regenerated.
+How the Tier 2 threshold was chosen: the lowest two-decimal score, not below the canonical threshold, at which at most 5% of the negative split gets a confident hit from either tier while canonical hits keep the canonical threshold (40 fixtures, 1 of which the canonical tier already gets wrong). On this run that rule gives 0.59; the value compiled into `invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` is 0.59. Choosing it without one negative and testing it on that one, for each negative in turn, gives 2 false positives out of 40. Raw `score` and `bm25_score` are left unchanged. On lexical queries, confident hits precede unconfident leads (an unconfident Tier 2 cluster never outranks a confident canonical card), confident hits compare by raw `score`, and unconfident leads compare by calibrated evidence ratio `e / e*_tier(N)` (`calibrated_lexical_score`) whenever the top canonical lead matches at least two terms (single-term canonical leads compare by raw `score` so stray overlaps do not displace Tier 2 matches). Above 167 clusters, the Tier 2 evidence threshold scales logarithmically with `+0.60 * ln(N / 167)` to control multiple-comparisons false positives on larger catalogs. Like the canonical threshold, the reference value is an in-sample choice and should be rechecked when the mined data is regenerated.
 
 False positives (a confident hit on code with no applicable invariant) at 0.5 for canonical hits and 0.59 for Tier 2 hits:
 
@@ -113,12 +113,12 @@ What the thresholds cost on positives, and the precision and recall of abstentio
 | `lexical` | canonical + Tier 2 | 1.000 | 0.944 | 0.850 | 1.000 | 0.950 |
 | `lexical` | canonical + Tier 2, 0.5 for both tiers | 1.000 | 0.944 | 0.739 | 1.000 | 0.875 |
 | `paraphrase` | canonical | 0.556 | 0.472 | 0.829 | 0.549 | 0.975 |
-| `paraphrase` | canonical + Tier 2 | 0.556 | 0.431 | 0.738 | 0.543 | 0.950 |
+| `paraphrase` | canonical + Tier 2 | 0.556 | 0.472 | 0.809 | 0.543 | 0.950 |
 | `paraphrase` | canonical + Tier 2, 0.5 for both tiers | 0.639 | 0.431 | 0.608 | 0.574 | 0.875 |
 
 "Positives answered" is the share of positive fixtures on which the tool did not abstain. "Precision of a confident top hit" counts, over the positives of that split plus all negatives, how often a query with a confident hit has an expected invariant at rank 1.
 
-The "0.5 for both tiers" rows are the same rankings with cluster hits held to the canonical threshold. Against them, the Tier 2 threshold removes answers that rested on a cluster alone. It cannot change "answered and correct at rank 1" here: every expected answer is a canonical invariant, and where a cluster was the only confident hit it was also the top hit. What the threshold costs on code that a cluster does describe is measured separately, on the `cluster_positive` split below.
+The "0.5 for both tiers" rows hold cluster hits to the canonical threshold and rank both tiers by raw uncalibrated score. Against them, the calibrated Tier 2 threshold both removes negative answers that rested on a cluster alone and orders cross-tier hits on a common confidence scale (`e / e*_tier`), preventing unconfident Tier 2 clusters from displacing stronger canonical hits while keeping raw `score` unchanged. What the threshold costs on code that a cluster does describe is measured separately, on the `cluster_positive` split below.
 
 Other thresholds, canonical tier (counts of fixtures):
 
@@ -157,10 +157,10 @@ Every other positive fixture expects a canonical invariant, so the tables above 
 
 | Source | Queries | Clusters covered | Query tokens found in the expected card (mean) | Expected cluster at rank 1 (95% CI) | In the top 3 | In the top 5 | Expected cluster confident (95% CI) | ... with 0.5 for both tiers | Any confident hit | ... with 0.5 for both tiers |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `from_labels` | 334 | 167 of 167 | 34% | 0.509 (0.46–0.56) | 0.665 | 0.710 | 0.216 (0.17–0.26) | 0.383 (0.33–0.44) | 0.278 | 0.479 |
-| `mined` | 660 | 165 of 167 | 19% | 0.333 (0.30–0.37) | 0.462 | 0.533 | 0.158 (0.13–0.19) | 0.295 (0.26–0.33) | 0.306 | 0.511 |
+| `from_labels` | 334 | 167 of 167 | 34% | 0.485 (0.43–0.54) | 0.659 | 0.707 | 0.216 (0.17–0.26) | 0.383 (0.33–0.44) | 0.278 | 0.479 |
+| `mined` | 660 | 165 of 167 | 19% | 0.312 (0.28–0.35) | 0.439 | 0.521 | 0.158 (0.13–0.19) | 0.295 (0.26–0.33) | 0.306 | 0.511 |
 
-"Expected cluster confident" is the share of queries on which the expected cluster is listed and flagged `confident`: the tool gives the right Tier 2 answer and says so. "Any confident hit" is the share on which the tool does not abstain; the difference between the two columns is queries whose only confident hits are other items, an overlapping cluster among them. Ranks do not depend on the threshold.
+"Expected cluster confident" is the share of queries on which the expected cluster is listed and flagged `confident`: the tool gives the right Tier 2 answer and says so. "Any confident hit" is the share on which the tool does not abstain; the difference between the two columns is queries whose only confident hits are other items, an overlapping cluster among them.
 
 This is the cost of the Tier 2 threshold. Of the queries whose expected cluster is confident with 0.5 for both tiers, 0.59 keeps 72 of 128 (56%) on `from_labels` and 104 of 195 (53%) on `mined`; the rest are still listed, as leads.
 

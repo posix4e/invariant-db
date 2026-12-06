@@ -24,10 +24,13 @@ from invariant_miner.embeddings import LocalLSAEmbeddingProvider
 from invariant_miner.normalizer import build_invariant_card
 from invariant_miner.query import (
     CLUSTER_CONFIDENCE_THRESHOLD,
+    CLUSTER_COUNT_REFERENCE,
+    CLUSTER_EVIDENCE_LOG_SLOPE,
     CONFIDENCE_THRESHOLD,
     SCORE_HALF_SATURATION,
     card_texts,
     card_tokens,
+    confidence_threshold_for,
     extract_code_signals,
     suggest_invariants,
 )
@@ -353,12 +356,26 @@ def _tier_best(hits: list[dict[str, Any]]) -> dict[str, float]:
     return best
 
 
+def _uncalibrated_sort_key(hit: dict[str, Any]) -> tuple[Any, ...]:
+    """Raw single-threshold ranking key (`0.5` for both tiers, before evidence-ratio calibration)."""
+    return (
+        -hit["score"],
+        -hit["autogram_score"],
+        0 if hit["formalized"] else 1,
+        -hit["empirical_predicate_count"],
+        hit["id"],
+    )
+
+
 def _single_threshold_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows as they would be answered with one threshold for both tiers."""
-    return [
-        {**r, "answered": {**r["answered"], WITH_CLUSTERS: r[SINGLE_THRESHOLD]}}
-        for r in rows
-    ]
+    """The rows as they would be ranked and answered with one threshold for both tiers."""
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = {**r, "answered": {**r["answered"], WITH_CLUSTERS: r[SINGLE_THRESHOLD]}}
+        if "single_metrics" in r:
+            item["metrics"] = {**r["metrics"], WITH_CLUSTERS: r["single_metrics"]}
+        out.append(item)
+    return out
 
 
 class StaleClusterReferenceError(ValueError):
@@ -563,7 +580,9 @@ def _cluster_positive_rows(
                 ),
                 "metrics": {WITH_CLUSTERS: _score_rankings(ranked, expected)},
                 "top": {WITH_CLUSTERS: ranked[0] if ranked else None},
-                "top_score": {WITH_CLUSTERS: hits[0]["score"] if hits else 0.0},
+                "top_score": {
+                    WITH_CLUSTERS: max((h["score"] for h in hits), default=0.0)
+                },
                 "answered": {WITH_CLUSTERS: not rep["no_confident_match"]},
                 "tier_best": _tier_best(hits),
                 SINGLE_THRESHOLD: any(h["score"] >= CONFIDENCE_THRESHOLD for h in hits),
@@ -715,7 +734,9 @@ def _long_negative_rows(conn: Any, tasks: list[dict[str, Any]]) -> list[dict[str
                     hits = rep["results"]
                     raw = max((h["bm25_score"] for h in hits), default=0.0)
                     row["top"][method] = hits[0]["id"] if hits else None
-                    row["top_score"][method] = hits[0]["score"] if hits else 0.0
+                    row["top_score"][method] = max(
+                        (h["score"] for h in hits), default=0.0
+                    )
                     row["answered"][method] = not rep["no_confident_match"]
                     row["unnormalised"][method] = (
                         raw / (raw + SCORE_HALF_SATURATION) >= CONFIDENCE_THRESHOLD
@@ -897,7 +918,9 @@ def _cluster_calibration(
             1 for best in tier_best if best["canonical"] >= CONFIDENCE_THRESHOLD
         ),
         "suggested_threshold": suggested,
-        "threshold_in_use": CLUSTER_CONFIDENCE_THRESHOLD,
+        "threshold_in_use": round(
+            confidence_threshold_for("empirical_cluster", n_clusters=n_clusters), 4
+        ),
         "in_sample_false_positives": plain["in_sample_false_positives"],
         "leave_one_out_false_positives": loo_false_pos,
     }
@@ -1074,6 +1097,13 @@ def evaluate(
             expected = list(task.get("expected_invariants") or [])
             split = task.get("split") or (NEGATIVE_SPLIT if not expected else "lexical")
 
+            with_clusters_wide = suggest_invariants(
+                conn, code, include_unmapped_clusters=True, limit=RANK_DEPTH * 5
+            )
+            with_clusters_top = with_clusters_wide["results"][:RANK_DEPTH]
+            single_top = sorted(
+                with_clusters_wide["results"], key=_uncalibrated_sort_key
+            )[:RANK_DEPTH]
             reports = {
                 "bm25": suggest_invariants(
                     conn, code, include_unmapped_clusters=False, limit=RANK_DEPTH,
@@ -1082,9 +1112,13 @@ def evaluate(
                 "hybrid": suggest_invariants(
                     conn, code, include_unmapped_clusters=False, limit=RANK_DEPTH
                 ),
-                "hybrid_with_clusters": suggest_invariants(
-                    conn, code, include_unmapped_clusters=True, limit=RANK_DEPTH
-                ),
+                "hybrid_with_clusters": {
+                    **with_clusters_wide,
+                    "results": with_clusters_top,
+                    "no_confident_match": not any(
+                        h["confident"] for h in with_clusters_top
+                    ),
+                },
                 "hybrid_lsa": suggest_invariants(
                     conn,
                     code,
@@ -1107,13 +1141,12 @@ def evaluate(
                 "expected": expected,
                 "token_share": round(_token_share(code, expected, canon_tokens), 4),
                 "metrics": {m: _score_rankings(ranked[m], expected) for m in METHODS},
+                "single_metrics": _score_rankings(
+                    [h["id"] for h in single_top], expected
+                ),
                 "top": {m: (ranked[m][0] if ranked[m] else None) for m in METHODS},
                 "top_score": {
-                    m: (
-                        reports[m]["results"][0]["score"]
-                        if reports[m]["results"]
-                        else 0.0
-                    )
+                    m: max((h["score"] for h in reports[m]["results"]), default=0.0)
                     for m in CONFIDENCE_METHODS
                 },
                 "answered": {
@@ -1121,10 +1154,9 @@ def evaluate(
                 },
                 # Of the with-clusters report: the best score per tier, and whether the
                 # query would be confident with one threshold for both tiers.
-                "tier_best": _tier_best(reports[WITH_CLUSTERS]["results"]),
+                "tier_best": _tier_best(with_clusters_top),
                 SINGLE_THRESHOLD: any(
-                    h["score"] >= CONFIDENCE_THRESHOLD
-                    for h in reports[WITH_CLUSTERS]["results"]
+                    h["score"] >= CONFIDENCE_THRESHOLD for h in single_top
                 ),
                 # The listed with-clusters hits, and the Tier 2 clusters recorded as a
                 # fair description of this fixture (only negatives carry any).
@@ -1146,13 +1178,16 @@ def evaluate(
     finally:
         conn.close()
 
+    effective_cluster_threshold = round(
+        confidence_threshold_for("empirical_cluster", n_clusters=n_clusters), 4
+    )
     report: dict[str, Any] = {
         # `num_tasks` counts everything that is scored, the cluster positives sampled from
         # the mined data at run time included; `num_fixtures` only what `fixtures.json` holds.
         "num_tasks": len(rows) + len(long_tasks) + len(cluster_rows),
         "num_fixtures": len(all_fixtures),
         "confidence_threshold": CONFIDENCE_THRESHOLD,
-        "cluster_confidence_threshold": CLUSTER_CONFIDENCE_THRESHOLD,
+        "cluster_confidence_threshold": effective_cluster_threshold,
         "corpus": {
             "canonical_cards": len(canon_tokens),
             "unmapped_clusters": n_clusters,
@@ -1662,11 +1697,12 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             "invariant at rank 1.",
         )
         para(
-            f'The "{report["confidence_threshold"]} for both tiers" rows are the same',
-            "rankings with cluster hits held to the canonical threshold. Against them, the",
-            "Tier 2 threshold removes answers that rested on a cluster alone. It cannot change",
-            '"answered and correct at rank 1" here: every expected answer is a canonical',
-            "invariant, and where a cluster was the only confident hit it was also the top hit.",
+            f'The "{report["confidence_threshold"]} for both tiers" rows hold cluster hits',
+            "to the canonical threshold and rank both tiers by raw uncalibrated score.",
+            "Against them, the calibrated Tier 2 threshold both removes negative answers",
+            "that rested on a cluster alone and orders cross-tier hits on a common",
+            "confidence scale (`e / e*_tier`), preventing unconfident Tier 2 clusters from",
+            "displacing stronger canonical hits while keeping raw `score` unchanged.",
             "What the threshold costs on code that a cluster does describe is measured",
             f"separately, on the `{CLUSTER_POSITIVE_SPLIT}` split below.",
         )
@@ -1899,7 +1935,7 @@ def _cluster_positive_section(
         "is listed and flagged `confident`: the tool gives the right Tier 2 answer and says",
         'so. "Any confident hit" is the share on which the tool does not abstain; the',
         "difference between the two columns is queries whose only confident hits are other",
-        "items, an overlapping cluster among them. Ranks do not depend on the threshold.",
+        "items, an overlapping cluster among them.",
     )
     kept = []
     for src in by_source:
@@ -2133,10 +2169,19 @@ def _cluster_threshold_paragraphs(
                 f"{cal['threshold_in_use']}. Choosing it without one negative and testing it",
                 "on that one, for each negative in turn, gives",
                 f"{cal['leave_one_out_false_positives']} false positives out of",
-                f"{cal['negatives']}. It changes the `confident` flag of cluster hits and",
-                "nothing else: scores and ranks are the same with either threshold. Like the",
-                "canonical threshold it is an in-sample choice, and it depends on the number",
-                "of clusters, so it has to be rechecked when the mined data is regenerated.",
+                f"{cal['negatives']}. Raw `score` and `bm25_score` are left unchanged. On",
+                "lexical queries, confident hits precede unconfident leads (an unconfident",
+                "Tier 2 cluster never outranks a confident canonical card), confident hits",
+                "compare by raw `score`, and unconfident leads compare by calibrated",
+                "evidence ratio `e / e*_tier(N)` (`calibrated_lexical_score`) whenever the",
+                "top canonical lead matches at least two terms (single-term canonical leads",
+                "compare by raw `score` so stray overlaps do not displace Tier 2 matches).",
+                f"Above {CLUSTER_COUNT_REFERENCE} clusters, the Tier 2 evidence threshold",
+                "scales logarithmically with",
+                f"`+{CLUSTER_EVIDENCE_LOG_SLOPE:.2f} * ln(N / {CLUSTER_COUNT_REFERENCE})`",
+                "to control multiple-comparisons false positives on larger catalogs.",
+                "Like the canonical threshold, the reference value is an in-sample choice",
+                "and should be rechecked when the mined data is regenerated.",
             ]
         ),
         "",

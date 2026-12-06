@@ -1,7 +1,9 @@
 """Tests for the hybrid Autogram + BM25 (+ optional vector) ranker and VSS materialization."""
 
+import itertools
 import json
 import math
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,11 +11,17 @@ import pytest
 from invariant_miner import query as query_mod
 from invariant_miner.query import (
     CLUSTER_CONFIDENCE_THRESHOLD,
+    CLUSTER_COUNT_REFERENCE,
     CONCEPT_LEXICON,
     CONFIDENCE_THRESHOLD,
+    DEFAULT_CANDIDATE_POOL,
     DOMAIN_SIGNAL_KEYWORDS,
+    HNSW_MIN_ITEMS,
     QUERY_SIZE_REFERENCE,
     SCORE_HALF_SATURATION,
+    DenseCandidateIndex,
+    calibrated_lexical_score,
+    clear_index_cache,
     confidence_threshold_for,
     extract_code_signals,
     hybrid_query,
@@ -21,6 +29,7 @@ from invariant_miner.query import (
     suggest_invariants,
     tokenize_identifier,
 )
+from invariant_miner.query.ranker import _get_snapshot, _get_vector_index
 from invariant_miner.snapshots import rebuild_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -109,8 +118,17 @@ def test_filters_must_be_strings(conn) -> None:
         hybrid_query(conn, "balance", domain=["ledger"])  # type: ignore[arg-type]
 
 
+def _calibrated_from_hit(hit: dict, *, n_clusters: int | None = None) -> float:
+    """Recompute the calibrated lexical rank score from a hit's raw rounded `score`."""
+    s = hit["score"]
+    if s <= 0.0:
+        return 0.0
+    ev = SCORE_HALF_SATURATION * s / (1.0 - s)
+    return calibrated_lexical_score(ev, hit["tier"], n_clusters=n_clusters)
+
+
 def test_every_hit_has_evidence_and_no_tier_gets_a_free_boost(conn) -> None:
-    """Hits exist only because query terms matched; canonical items get no unconditional bonus."""
+    """Hits exist only because query terms matched; ordering follows calibrated evidence."""
     hits = hybrid_query(conn, LEDGER_SNIPPET, limit=50)
     assert hits
     for hit in hits:
@@ -118,7 +136,18 @@ def test_every_hit_has_evidence_and_no_tier_gets_a_free_boost(conn) -> None:
         assert hit["bm25_score"] > 0
         assert 0 < hit["score"] < 1
         assert hit["confident"] == (hit["score"] >= confidence_threshold_for(hit["tier"]))
-    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+    # Within each tier, raw `score` is strictly non-increasing; confident hits always precede
+    # unconfident ones, confident hits sort by raw `score`, and unconfident hits sort by
+    # calibrated evidence (`e / e*_tier`) when the top canonical hit matches >= 2 terms.
+    for tier in ("canonical", "empirical_cluster"):
+        tier_scores = [h["score"] for h in hits if h["tier"] == tier]
+        assert tier_scores == sorted(tier_scores, reverse=True)
+    conf_flags = [h["confident"] for h in hits]
+    assert conf_flags == sorted(conf_flags, reverse=True)
+    conf_scores = [h["score"] for h in hits if h["confident"]]
+    assert conf_scores == sorted(conf_scores, reverse=True)
+    unconf_cal = [_calibrated_from_hit(h) for h in hits if not h["confident"]]
+    assert all(a >= b - 2e-4 for a, b in itertools.pairwise(unconf_cal))
 
 
 def test_scores_are_comparable_across_queries(conn) -> None:
@@ -184,13 +213,32 @@ def test_score_is_the_squashed_evidence_scaled_for_query_size(conn) -> None:
 
 
 def test_length_scaling_never_changes_the_order_of_hits(conn) -> None:
-    """The scale is one number per query, so hits stay ordered by their raw evidence."""
+    """The scale is one number per query, so it cancels out within AND across tiers."""
     long_query = "\n".join(_short_negatives()[:20]) + "\n" + LEDGER_SNIPPET
     hits = hybrid_query(conn, long_query, limit=50)
     assert len(hits) > 5
-    raw = [h["bm25_score"] for h in hits]
-    assert raw == sorted(raw, reverse=True)
-    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+    # Within each tier, raw `bm25_score` and `score` stay non-increasing.
+    for tier in ("canonical", "empirical_cluster"):
+        raw_tier = [h["bm25_score"] for h in hits if h["tier"] == tier]
+        score_tier = [h["score"] for h in hits if h["tier"] == tier]
+        assert raw_tier == sorted(raw_tier, reverse=True)
+        assert score_tier == sorted(score_tier, reverse=True)
+    # Across tiers, confident hits sort by raw `bm25_score` and unconfident hits sort by
+    # `bm25_score / e*(tier)` (both independent of `length_scale`).
+    e_canon = SCORE_HALF_SATURATION * CONFIDENCE_THRESHOLD / (1.0 - CONFIDENCE_THRESHOLD)
+    e_clust = (
+        SCORE_HALF_SATURATION
+        * CLUSTER_CONFIDENCE_THRESHOLD
+        / (1.0 - CLUSTER_CONFIDENCE_THRESHOLD)
+    )
+    conf_raw = [h["bm25_score"] for h in hits if h["confident"]]
+    assert conf_raw == sorted(conf_raw, reverse=True)
+    unconf_ratios = [
+        h["bm25_score"] / (e_clust if h["tier"] == "empirical_cluster" else e_canon)
+        for h in hits
+        if not h["confident"]
+    ]
+    assert all(a >= b - 2e-4 for a, b in itertools.pairwise(unconf_ratios))
 
 
 def test_unrelated_code_does_not_gain_confidence_with_length(conn) -> None:
@@ -229,7 +277,7 @@ def _benchmark_queries(*splits: str) -> list[str]:
 
 
 def test_a_cluster_hit_needs_more_evidence_than_a_canonical_hit(conn) -> None:
-    """Each tier has its own bar; the score and the order of the hits do not depend on it."""
+    """Each tier has its own bar; raw scores stay unpenalized while ranking is calibrated."""
     assert CONFIDENCE_THRESHOLD < CLUSTER_CONFIDENCE_THRESHOLD < 1.0
     assert confidence_threshold_for("canonical") == CONFIDENCE_THRESHOLD
     assert confidence_threshold_for("empirical_cluster") == CLUSTER_CONFIDENCE_THRESHOLD
@@ -239,9 +287,16 @@ def test_a_cluster_hit_needs_more_evidence_than_a_canonical_hit(conn) -> None:
     for text in _benchmark_queries("lexical", "paraphrase", "negative"):
         report = suggest_invariants(conn, text, limit=50)
         hits = report["results"]
-        # One function of the evidence for both tiers: the threshold is not in the score.
-        assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+        # Confident hits always precede unconfident hits (an unconfident Tier 2 cluster
+        # never displaces a confident Tier 1 canonical card), and per-tier raw scores stay
+        # monotonically sorted.
+        conf_flags = [h["confident"] for h in hits]
+        assert conf_flags == sorted(conf_flags, reverse=True)
+        for tier in ("canonical", "empirical_cluster"):
+            tier_scores = [h["score"] for h in hits if h["tier"] == tier]
+            assert tier_scores == sorted(tier_scores, reverse=True)
         assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
+        assert report["cluster_confidence_threshold"] == CLUSTER_CONFIDENCE_THRESHOLD
         assert report["no_confident_match"] == (not any(h["confident"] for h in hits))
         for hit in hits:
             assert hit["confident"] == (hit["score"] >= confidence_threshold_for(hit["tier"]))
@@ -423,3 +478,327 @@ def test_hybrid_query_and_vss_materialization(tmp_path: Path) -> None:
                 materialize_vss_table(conn, "canonical_invariants", dim=non_pos, create_hnsw=False)
     finally:
         conn.close()
+
+
+def test_two_stage_candidate_pool_matches_exhaustive_scoring(conn) -> None:
+    """Default Stage-1 inverted-index pruning reproduces exact top-10 results on `data/`."""
+    queries = _benchmark_queries("lexical", "paraphrase", "negative")
+    assert len(queries) == 130
+    for text in queries:
+        pooled = suggest_invariants(conn, text, limit=10, candidate_pool=DEFAULT_CANDIDATE_POOL)
+        exact = suggest_invariants(conn, text, limit=10, candidate_pool=None)
+        assert pooled == exact
+
+    # Filtered queries prune *after* domain/pattern filtering so valid hits are never lost.
+    for domain in ("ledger", "auth", "storage"):
+        pooled = suggest_invariants(conn, LEDGER_SNIPPET, domain=domain, limit=10, candidate_pool=5)
+        exact = suggest_invariants(
+            conn, LEDGER_SNIPPET, domain=domain, limit=10, candidate_pool=None
+        )
+        assert pooled == exact
+
+    for bad_pool in (0, -5):
+        with pytest.raises(ValueError, match="candidate_pool"):
+            suggest_invariants(conn, "balance", candidate_pool=bad_pool)
+    for bad_type in (True, False, "10", 2.5):
+        with pytest.raises(TypeError, match="candidate_pool"):
+            suggest_invariants(conn, "balance", candidate_pool=bad_type)  # type: ignore[arg-type]
+
+
+def test_tier1_canonical_cards_are_never_pruned_by_small_candidate_pool(conn) -> None:
+    """Setting `candidate_pool=1` limits Tier 2 candidates without dropping Tier 1 cards."""
+    full_canon = hybrid_query(conn, LEDGER_SNIPPET, include_unmapped_clusters=False, limit=50)
+    assert len(full_canon) >= 3
+    with_small_pool = hybrid_query(
+        conn, LEDGER_SNIPPET, include_unmapped_clusters=True, limit=30, candidate_pool=1
+    )
+    canon_ids = {h["id"] for h in with_small_pool if h["tier"] == "canonical"}
+    assert {h["id"] for h in full_canon} <= canon_ids
+
+
+def test_index_cache_invalidates_on_insert_update_delete_and_open_transaction() -> None:
+    """Cached per-connection index reflects INSERT, in-place UPDATE, DELETE, and BEGIN writes."""
+    conn = rebuild_db(":memory:", data_dir=DATA_DIR)
+    try:
+        token = "xylophone_quasar_qxa"
+        assert hybrid_query(conn, token) == []
+
+        conn.execute(
+            """
+            INSERT INTO invariant_clusters (
+                cluster_id, algorithm, label, summary, structural_hint, domain_hints, member_count
+            ) VALUES (
+                'cluster.cache_probe', 'leiden', 'Xylophone quasar rule',
+                'Ensures xylophone_quasar_qxa holds.', 'Bounded', ['general'], 12
+            )
+            """
+        )
+        hits = hybrid_query(conn, token, limit=5)
+        assert hits and hits[0]["id"] == "cluster.cache_probe"
+
+        # In-place UPDATE (row count unchanged!) must still invalidate the cache.
+        conn.execute(
+            """
+            UPDATE invariant_clusters
+            SET label = 'Zirconium nebula rule',
+                summary = 'Ensures zirconium_nebula_qxb holds.'
+            WHERE cluster_id = 'cluster.cache_probe'
+            """
+        )
+        assert hybrid_query(conn, token) == []
+        updated = hybrid_query(conn, "zirconium_nebula_qxb", limit=5)
+        assert updated and updated[0]["id"] == "cluster.cache_probe"
+
+        # Uncommitted INSERT inside an explicit BEGIN transaction must be visible immediately.
+        conn.execute("BEGIN")
+        conn.execute(
+            """
+            INSERT INTO invariant_clusters (
+                cluster_id, algorithm, label, summary, structural_hint, domain_hints, member_count
+            ) VALUES (
+                'cluster.tx_probe', 'leiden', 'Heliotrope prism rule',
+                'Ensures heliotrope_prism_qxc inside tx.', 'Bounded', ['general'], 9
+            )
+            """
+        )
+        tx_hits = hybrid_query(conn, "heliotrope_prism_qxc", limit=5)
+        assert tx_hits and tx_hits[0]["id"] == "cluster.tx_probe"
+        conn.execute("ROLLBACK")
+        assert hybrid_query(conn, "heliotrope_prism_qxc") == []
+
+        # DELETE removes the cluster again, and clear_index_cache() works cleanly.
+        conn.execute("DELETE FROM invariant_clusters WHERE cluster_id = 'cluster.cache_probe'")
+        assert hybrid_query(conn, "zirconium_nebula_qxb") == []
+        clear_index_cache()
+        assert hybrid_query(conn, LEDGER_SNIPPET, limit=3)
+    finally:
+        conn.close()
+
+
+def test_tier1_precedence_and_pure_tier2_discoverability(conn) -> None:
+    """Confident Tier 1 wins over unconfident Tier 2, while pure Tier 2 queries stay #1."""
+    fixtures = json.loads((REPO_ROOT / "benchmarks" / "fixtures.json").read_text("utf-8"))
+    by_id = {fx["id"]: fx for fx in fixtures}
+    # These three paraphrase fixtures have confident canonical matches whose raw score used
+    # to be outranked by an unconfident Tier 2 cluster (`0.50 <= c_score < k_score < 0.59`).
+    for fid in ("para-aud-04", "para-ind-04", "para-ind-39"):
+        fx = by_id[fid]
+        report = suggest_invariants(conn, fx["code"], include_unmapped_clusters=True, limit=5)
+        top = report["results"][0]
+        assert top["tier"] == "canonical", (fid, top)
+        assert top["id"] in fx["expected_invariants"], (fid, top)
+        assert top["confident"] is True
+
+    # Pure Tier 2 query with no strong canonical card: the right cluster ranks #1 & confident.
+    c_conn = rebuild_db(":memory:", data_dir=DATA_DIR)
+    try:
+        c_conn.execute(
+            """
+            INSERT INTO invariant_clusters (
+                cluster_id, algorithm, label, summary, structural_hint, domain_hints, member_count
+            ) VALUES (
+                'cluster.pure_utf8_bom', 'leiden',
+                'UTF8 byte-order mark header alignment',
+                'Checks utf8_bom_prefix, codepoint_stride, surrogate_pair_mask, and glyph_offset.',
+                'Bounded', ['encoding'], 31
+            )
+            """
+        )
+        pure = suggest_invariants(
+            c_conn,
+            "assert!(utf8_bom_prefix && codepoint_stride > 0 && surrogate_pair_mask == glyph_offset)",
+            include_unmapped_clusters=True,
+            limit=5,
+        )
+        assert pure["no_confident_match"] is False
+        assert pure["results"][0]["tier"] == "empirical_cluster"
+        assert pure["results"][0]["id"] == "cluster.pure_utf8_bom"
+        assert pure["results"][0]["confident"] is True
+
+        # A single-term unconfident canonical hit (`own` -> core.exclusive_ownership) must NOT
+        # displace a higher-scoring multi-term Tier 2 cluster lead.
+        clu_lab_029 = by_id["clu-lab-029"]
+        lead = suggest_invariants(conn, clu_lab_029["code"], include_unmapped_clusters=True, limit=5)
+        exp_ids = {item["id"] for item in clu_lab_029["expected_clusters"]}
+        assert lead["results"][0]["tier"] == "empirical_cluster"
+        assert lead["results"][0]["id"] in exp_ids
+
+        # Once a Tier 2 cluster clears its stricter bar (`confident=True`), a higher raw score
+        # beats a lower-scoring confident canonical card (`clu-lab-003`).
+        clu_lab_003 = by_id["clu-lab-003"]
+        both_conf = suggest_invariants(
+            conn, clu_lab_003["code"], include_unmapped_clusters=True, limit=5
+        )
+        assert both_conf["results"][0]["tier"] == "empirical_cluster"
+        assert both_conf["results"][0]["confident"] is True
+        assert both_conf["results"][0]["id"] in {
+            item["id"] for item in clu_lab_003["expected_clusters"]
+        }
+    finally:
+        c_conn.close()
+
+
+def test_calibrated_threshold_scales_logarithmically_above_reference_cluster_count() -> None:
+    """Tier 2 confidence bar stays at 0.59 up to 167 clusters and grows monotonically above it."""
+    assert confidence_threshold_for("canonical", n_clusters=10_000) == CONFIDENCE_THRESHOLD
+    for small in (None, 0, 1, 20, CLUSTER_COUNT_REFERENCE):
+        assert (
+            confidence_threshold_for("empirical_cluster", n_clusters=small)
+            == CLUSTER_CONFIDENCE_THRESHOLD
+        )
+
+    sizes = (CLUSTER_COUNT_REFERENCE, 500, 878, 2_361, 10_000, 50_000)
+    thresholds = [confidence_threshold_for("empirical_cluster", n_clusters=n) for n in sizes]
+    assert thresholds == sorted(thresholds)
+    assert len(set(thresholds)) == len(sizes)
+    assert all(CLUSTER_CONFIDENCE_THRESHOLD <= t < 1.0 for t in thresholds)
+
+    # At every cluster count, `calibrated_lexical_score` maps `e*(t_2(N))` to `0.50`.
+    for n, thr in zip(sizes, thresholds, strict=True):
+        ev = SCORE_HALF_SATURATION * thr / (1.0 - thr)
+        assert calibrated_lexical_score(ev, "empirical_cluster", n_clusters=n) == pytest.approx(
+            CONFIDENCE_THRESHOLD, abs=1e-12
+        )
+
+    # End-to-end DB with > CLUSTER_COUNT_REFERENCE unmapped clusters uses the scaled bar.
+    s_conn = rebuild_db(":memory:", data_dir=DATA_DIR)
+    try:
+        extra = [
+            (
+                f"cluster.synth_{i:04d}",
+                "leiden",
+                f"Synthetic widget check {i}",
+                f"Guard over synth_alpha_{i} and synth_beta_{i}.",
+                "Bounded",
+                ["general"],
+                8,
+            )
+            for i in range(400)
+        ]
+        s_conn.executemany(
+            """
+            INSERT INTO invariant_clusters (
+                cluster_id, algorithm, label, summary, structural_hint, domain_hints, member_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            extra,
+        )
+        n_total = s_conn.execute("SELECT COUNT(*) FROM v_agent_unmapped_clusters").fetchone()[0]
+        assert n_total == CLUSTER_COUNT_REFERENCE + 400
+        expected_thr = confidence_threshold_for("empirical_cluster", n_clusters=n_total)
+        assert expected_thr > CLUSTER_CONFIDENCE_THRESHOLD
+        report = suggest_invariants(s_conn, "synth_alpha_0001 synth_beta_0001", limit=5)
+        assert report["cluster_confidence_threshold"] == pytest.approx(expected_thr, abs=1e-4)
+        for hit in report["results"]:
+            if hit["tier"] == "empirical_cluster":
+                assert hit["confident"] == (hit["score"] >= expected_thr)
+    finally:
+        s_conn.close()
+
+
+def _seed_dense_clusters(n_clusters: int, dim: int = 8):
+    conn = rebuild_db(":memory:", data_dir=DATA_DIR)
+    rows = []
+    for i in range(n_clusters):
+        vec = [0.0] * dim
+        if i == 0:
+            # Pure dense target: zero lexical overlap with query, exact cosine 1.0.
+            vec[0] = 1.0
+            label = "Opaque centroid target"
+            summary = "Completely distinct phrasing with qzxv_marker."
+            dom = ["storage"]
+        elif i == 1:
+            # Zero-norm vector must be safely ignored without producing NaN.
+            label = "Zero vector cluster"
+            summary = "Has all-zero centroid."
+            dom = ["storage"]
+        else:
+            vec[1 + (i % (dim - 1))] = 1.0
+            label = f"Lexical decoy balance check {i}"
+            summary = f"Repeats decoy_token_{i} and balance guard."
+            dom = ["ledger"]
+        rows.append((f"cluster.dense_{i:03d}", "leiden", label, summary, "Bounded", dom, 10, vec))
+    conn.executemany(
+        """
+        INSERT INTO invariant_clusters (
+            cluster_id, algorithm, label, summary, structural_hint,
+            domain_hints, member_count, centroid
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?::FLOAT[])
+        """,
+        rows,
+    )
+    return conn
+
+
+def test_dense_candidate_union_numpy_fallback_when_hnswlib_absent(monkeypatch) -> None:
+    """When `hnswlib` is unavailable, Stage-1 dense union falls back cleanly to NumPy cosine."""
+    monkeypatch.setitem(sys.modules, "hnswlib", None)
+    clear_index_cache()
+    conn = _seed_dense_clusters(HNSW_MIN_ITEMS + 10, dim=8)
+    try:
+        q_vec = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        hits = hybrid_query(
+            conn,
+            "balance decoy_token_5",
+            query_embedding=q_vec,
+            limit=10,
+            candidate_pool=5,
+        )
+        snap = _get_snapshot(conn, need_clusters=True)
+        vidx = _get_vector_index(conn, snap, "empirical_cluster", 8)
+        assert vidx.backend == "numpy"
+        # Dense target has zero lexical overlap yet is surfaced by the Stage-1 dense union.
+        by_id = {h["id"]: h for h in hits}
+        assert "cluster.dense_000" in by_id
+        assert by_id["cluster.dense_000"]["vector_score"] == pytest.approx(1.0, abs=1e-4)
+        assert by_id["cluster.dense_000"]["confident"] is False
+        # Zero-norm cluster must not produce NaN.
+        assert all(math.isfinite(h["score"]) and math.isfinite(h["vector_score"]) for h in hits)
+        # Domain filter retains the dense storage cluster.
+        filtered = hybrid_query(
+            conn, "zzqx_none", query_embedding=q_vec, domain="storage", limit=5, candidate_pool=3
+        )
+        assert filtered and filtered[0]["id"] == "cluster.dense_000"
+        # Non-finite or zero-norm query vectors degrade gracefully to lexical-only (0.0 vector).
+        assert vidx.top_k([0.0] * 8, 5) == []
+        assert vidx.top_k([float("nan")] + [0.0] * 7, 5) == []
+    finally:
+        conn.close()
+        clear_index_cache()
+
+
+def test_dense_candidate_union_with_hnswlib_backend() -> None:
+    """With `[scale]` `hnswlib` installed, Stage-1 dense union uses HNSW and supports filters."""
+    pytest.importorskip("hnswlib")
+    clear_index_cache()
+    conn = _seed_dense_clusters(HNSW_MIN_ITEMS + 20, dim=8)
+    try:
+        q_vec = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        hits = hybrid_query(
+            conn,
+            "balance decoy_token_7",
+            query_embedding=q_vec,
+            limit=10,
+            candidate_pool=5,
+        )
+        snap = _get_snapshot(conn, need_clusters=True)
+        vidx = _get_vector_index(conn, snap, "empirical_cluster", 8)
+        assert vidx.backend == "hnswlib"
+        assert vidx.size == HNSW_MIN_ITEMS + 19  # zero-norm centroid excluded
+        by_id = {h["id"]: h for h in hits}
+        assert "cluster.dense_000" in by_id
+        assert by_id["cluster.dense_000"]["vector_score"] == pytest.approx(1.0, abs=1e-4)
+        # Filtered query still recovers the sole matching storage cluster via HNSW/exact fallback.
+        filtered = hybrid_query(
+            conn, "zzqx_none", query_embedding=q_vec, domain="storage", limit=5, candidate_pool=3
+        )
+        assert [h["id"] for h in filtered] == ["cluster.dense_000"]
+
+        # Direct parity check between hnswlib and numpy backend on normalized unit vectors.
+        idx_np = DenseCandidateIndex([0, 1, 2], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 3, use_hnsw=False)
+        idx_hw = DenseCandidateIndex([0, 1, 2], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 3, use_hnsw=True)
+        assert idx_np.backend == "numpy" and idx_hw.backend == "hnswlib"
+        assert idx_hw.top_k([0.9, 0.2, 0.0], 2) == idx_np.top_k([0.9, 0.2, 0.0], 2) == [0, 1]
+    finally:
+        conn.close()
+        clear_index_cache()
