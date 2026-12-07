@@ -72,6 +72,7 @@ DOMAIN_TITLES: dict[str, tuple[str, str]] = {
     "allocation": ("Resource Allocation, Inventory & Booking", "InvariantDB.Domains.Allocation"),
     "consensus": ("Distributed Protocols & Consensus", "InvariantDB.Domains.Consensus"),
     "storage": ("Caches, Storage & Serialization", "InvariantDB.Domains.Storage"),
+    "security": ("Application Security & Boundary Safety", "InvariantDB.Domains.Security"),
     "pricing_slippage": ("Pricing, Slippage & Rollouts", "InvariantDB.Domains.Discovered"),
     "rate_limiting": ("Rate Limiting & Throttling", "InvariantDB.Domains.Discovered"),
     "replay_security": ("Replay Protection & Nonces", "InvariantDB.Domains.Discovered"),

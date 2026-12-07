@@ -10,8 +10,8 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
   - linked to a Tier 1 invariant after review: 6 clusters (130 predicates)
   - open Tier 2 clusters with a coherent theme: 167 clusters (5339 predicates)
   - reviewed as having no coherent theme (`Noise`): 59 clusters (2442 predicates)
-- **Tier 1 canonical invariants**: 20
-- **Lean 4 bindings**: 140 (101 theorems); existence, kind and axioms are checked in CI
+- **Tier 1 canonical invariants**: 25
+- **Lean 4 bindings**: 190 (140 theorems); existence, kind and axioms are checked in CI
 
 | Language | Predicates |
 | --- | ---: |
@@ -47,15 +47,15 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
 
 | Pattern | Canonical Entries | Formal Intuition | Common Inductive Helpers | Typical Exceptions |
 | --- | ---: | --- | --- | --- |
-| [`Bounded`](patterns/bounded.md) | 4 | `lo ≤ measure s ∧ measure s ≤ hi` | Capacity headroom (`allocated + req ≤ cap`) | Soft limits or administrative overrides |
+| [`Bounded`](patterns/bounded.md) | 5 | `lo ≤ measure s ∧ measure s ≤ hi` | Capacity headroom (`allocated + req ≤ cap`) | Soft limits or administrative overrides |
 | [`Conserved`](patterns/conserved.md) | 3 | `measure s' = measure s` across every step | Sum decomposition over `Finsupp`/`Finset`; clearing/fee account conservation | Explicit mint/burn operations; rounding dust |
 | [`DisjointAlloc`](patterns/disjointalloc.md) | 1 | `o₁ ≠ o₂ → Disjoint (alloc s o₁) (alloc s o₂)` | Interval/slot non-overlap checks before allocation | Read-only shared fixtures |
 | [`Exclusive`](patterns/exclusive.md) | 2 | At most one principal holds resource `r` | Lock-owner token or linear ownership check | Shared read locks vs. exclusive write locks |
-| [`Frame`](patterns/frame.md) | 2 | Untouched keys satisfy `proj s' k = proj s k` | Explicit `touched : Act → Set Key` footprint | Global sweeps, epoch rollovers, migrations |
+| [`Frame`](patterns/frame.md) | 3 | Untouched keys satisfy `proj s' k = proj s k` | Explicit `touched : Act → Set Key` footprint | Global sweeps, epoch rollovers, migrations |
 | [`Idempotent`](patterns/idempotent.md) | 1 | Repeating `a` from `s₁` keeps `s₂ = s₁` | Deduplication key / idempotency token set | Side-effecting audit logs or timestamps |
 | [`Monotonic`](patterns/monotonic.md) | 2 | `measure s ≤ measure s'` across every step | Non-decreasing sequence numbers / timestamps | Explicit resets in new epochs or admin rollbacks |
 | [`NonNegative`](patterns/nonnegative.md) | 1 | `∀ k ∉ exempt, 0 ≤ val s k` | Precondition guards on debits (`amount ≤ balance`) | System/treasury/overdraft accounts in `exempt` |
-| [`Referential`](patterns/referential.md) | 3 | `refs s ⊆ valid s` | Foreign-key checks on insert; cascade/restrict on delete | Soft-deleted rows or asynchronous tombstones |
+| [`Referential`](patterns/referential.md) | 6 | `refs s ⊆ valid s` | Foreign-key checks on insert; cascade/restrict on delete | Soft-deleted rows or asynchronous tombstones |
 | [`RoundTrip`](patterns/roundtrip.md) | 1 | `decode (encode a) = some a` | Bijective field serialization + version tags | Lossy normalization or deprecated fields |
 
 ---
@@ -73,6 +73,7 @@ Deterministically exported from DuckDB (`v_agent_invariant_catalog` and `v_agent
 | [Pricing, Slippage & Rollouts](domains/pricing_slippage.md) (`pricing_slippage`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
 | [Rate Limiting & Throttling](domains/rate_limiting.md) (`rate_limiting`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
 | [Replay Protection & Nonces](domains/replay_security.md) (`replay_security`) | `InvariantDB.Domains.Discovered` | 1 | 0 |
+| [Application Security & Boundary Safety](domains/security.md) (`security`) | `InvariantDB.Domains.Security` | 5 | 0 |
 | [Caches, Storage & Serialization](domains/storage.md) (`storage`) | `InvariantDB.Domains.Storage` | 3 | 46 |
 | [Workflows & State Machines](domains/workflow.md) (`workflow`) | `InvariantDB.Domains.Workflow` | 2 | 0 |
 

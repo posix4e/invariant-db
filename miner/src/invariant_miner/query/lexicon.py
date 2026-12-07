@@ -285,6 +285,39 @@ CONCEPT_LEXICON: dict[str, tuple[str, ...]] = {
         "write back", "backing", "materialized", "denormalized", "mirror",
     ),
     "delete": ("delete", "remove", "purge", "erase", "unlink"),
+    # --- application security and boundary safety ---
+    "xss": (
+        "xss", "cross site scripting", "script injection", "htmlspecialchars", "dompurify",
+        "innerhtml", "outerhtml", "dangerouslysetinnerhtml", "escape html", "html escape",
+        "encode html", "html encode", "markup", "metacharacter", "character entity",
+        "html entity", "autoescape", "csp", "sanitize html",
+    ),
+    "sanitize": (
+        "sanitize", "sanitizer", "sanitization", "sanitise", "scrub", "cleanse", "neutralize",
+        "untainted", "tainted", "taint",
+    ),
+    "traversal": (
+        "traversal", "path traversal", "directory traversal", "dotdot", "realpath",
+        "canonicalize", "canonicalization", "abspath", "normpath", "chroot", "jail", "basedir",
+        "rootdir", "symlink", "lstat", "readlink", "openat", "zip slip", "zipslip", "lfi",
+    ),
+    "exhaustion": (
+        "exhaustion", "oom", "out of memory", "dos", "denial of service", "redos", "zip bomb",
+        "billion laughs", "max bytes", "max payload", "max body", "max depth", "max memory",
+        "content length", "allocation limit", "memory limit", "memory budget", "body limit",
+        "payload limit", "oversized", "unbounded",
+    ),
+    "redact": (
+        "redact", "redacted", "redaction", "confidential", "secret", "secrets", "pii", "ssn",
+        "password hash", "signing key", "sensitive", "stack trace", "stacktrace", "traceback",
+        "noninterference", "non interference", "info leak", "information disclosure",
+        "information exposure", "censor", "anonymize",
+    ),
+    "allowlist": (
+        "allowlist", "allowlisted", "allow list", "whitelist", "whitelisted", "white list",
+        "untrusted", "malformed", "schema validation", "charset", "permitted scheme",
+        "allowed scheme", "safe scheme", "input validation",
+    ),
 }  # fmt: skip
 
 # Identifier words that turn up in almost any source file. A card that happens to contain
@@ -302,7 +335,7 @@ GENERIC_CODE_WORDS = frozenset(
         "dst", "elem", "element", "empty", "entry", "env", "equal", "event", "exception", "exec",
         "exit", "expr", "field", "file", "filter", "find", "first", "flag", "fmt", "form",
         "format", "group", "handle", "handler", "hash", "head", "header", "height", "helper",
-        "hide", "http", "id", "idx", "image", "impl", "index", "info", "init", "input", "insert",
+        "hide", "html", "http", "id", "idx", "image", "impl", "index", "info", "init", "input", "insert",
         "instance", "interval", "item", "iter", "job", "json", "key", "kind", "label", "last",
         "left", "len", "length", "level", "limit", "line", "link", "list", "load", "local", "log",
         "logger", "logging", "long", "loop", "main", "map", "match", "max", "mean", "message",

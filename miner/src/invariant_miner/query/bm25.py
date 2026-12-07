@@ -134,6 +134,14 @@ CLUSTER_CONFIDENCE_THRESHOLD = 0.59
 CLUSTER_COUNT_REFERENCE = 167
 CLUSTER_EVIDENCE_LOG_SLOPE = 0.60
 
+# Reference canonical catalog size at which `SCORE_HALF_SATURATION`, `CONFIDENCE_THRESHOLD`,
+# and `CLUSTER_CONFIDENCE_THRESHOLD` were calibrated. Anchoring the cross-tier unit-IDF ceiling
+# to this count keeps a single-card term's weight fixed in both tiers as the canonical catalog
+# grows past 20 cards, preventing raw IDF growth (`log(1 + (N - 0.5) / 1.5)`) from inflating
+# scores above the fixed thresholds. Catalogs with <= 20 canonical cards stay unscaled.
+CANONICAL_COUNT_REFERENCE = 20
+_UNIT_IDF_REFERENCE = math.log(1.0 + (CANONICAL_COUNT_REFERENCE - 0.5) / 1.5)
+
 
 def _evidence_for_score(score: float) -> float:
     """Invert `score = e / (e + SCORE_HALF_SATURATION)` to raw length-normalized evidence `e`."""

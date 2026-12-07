@@ -70,8 +70,8 @@ def test_fixture_file_has_the_splits_with_enough_coverage(fixtures) -> None:
         assert set(fx["expected_invariants"]) <= canonical, fx["id"]
     assert all(fx["expected_invariants"] == [] for fx in by_split["negative"])
 
-    # The original fixtures are kept, unchanged in number, as the lexical split.
-    assert len(by_split["lexical"]) == 18
+    # The 18 original fixtures are kept unchanged, plus 5 added for the security Tier 1 cards.
+    assert len(by_split["lexical"]) == 23
     assert all(fx["id"].startswith("bench-") for fx in by_split["lexical"])
     assert len(by_split["paraphrase"]) >= 60
     assert len(by_split["negative"]) >= 20
