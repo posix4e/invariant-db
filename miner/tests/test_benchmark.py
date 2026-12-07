@@ -303,22 +303,26 @@ def test_with_clusters_false_positive_rate_stays_bounded(report) -> None:
     assert CLUSTER_CONFIDENCE_THRESHOLD >= calibration["suggested_threshold"] - 0.05
 
 
-def test_tier2_threshold_changes_confidence_only_and_its_cost_is_reported(report) -> None:
-    """Ranks are untouched; the price is paid in positives answered through a cluster alone."""
+def test_tier2_threshold_reduces_displacement_and_its_cost_is_reported(report) -> None:
+    """Calibrated tier ranking reduces Tier 2 displacement and trims cluster-only answers."""
     for split in ("lexical", "paraphrase"):
         entry = report["splits"][split]
         now, single = entry["methods"][WITH_CLUSTERS], entry[SINGLE_THRESHOLD]
         for metric in ("recall@1", "recall@3", "recall@5", "mrr"):
-            assert now[metric] == single[metric], (split, metric)
-        # A stricter bar can only remove answers, and never below what the canonical tier
-        # answers on its own; it cannot remove a correct rank-1 answer, which is canonical.
+            assert now[metric] >= single[metric], (split, metric)
+        # A stricter bar removes cluster-only answers without dropping below canonical-only,
+        # and evidence-ratio ranking keeps confident canonical rank-1 answers intact.
         assert entry["methods"]["hybrid"]["answered"] <= now["answered"] <= single["answered"]
-        assert now["answered_correct@1"] == single["answered_correct@1"]
+        assert now["answered_correct@1"] >= single["answered_correct@1"]
+        assert now["answered_correct@1"] == entry["methods"]["hybrid"]["answered_correct@1"]
         abstention = report["abstention"][f"{split}_vs_negative"]
         assert abstention[WITH_CLUSTERS]["recall"] >= abstention[SINGLE_THRESHOLD]["recall"]
         assert abstention[WITH_CLUSTERS]["recall"] >= 1 - 2 * CALIBRATION_MAX_FPR
-    # The paraphrase split keeps a usable share of confident answers with clusters included.
+    # The paraphrase split recovers most of the Tier 2 displacement and keeps answered share.
     paraphrase = report["splits"]["paraphrase"]["methods"][WITH_CLUSTERS]
+    single_para = report["splits"]["paraphrase"][SINGLE_THRESHOLD]
+    assert paraphrase["recall@1"] > single_para["recall@1"]
+    assert paraphrase["recall@1"] >= 0.56  # [0.583 vs 0.500 uncalibrated]
     assert paraphrase["answered"] >= 0.45  # [0.556]
 
 

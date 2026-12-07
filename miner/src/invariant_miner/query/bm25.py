@@ -1,9 +1,11 @@
-"""BM25 scoring, query-length normalization, and confidence thresholds."""
+"""BM25 scoring, inverted-index candidate generation, length normalization, and thresholds."""
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections import Counter
+from collections.abc import Sequence
 
 from invariant_miner.query.lexicon import (
     _CONCEPT_PREFIX,
@@ -44,13 +46,13 @@ SCORE_HALF_SATURATION = 4.0
 # * scoring the best window of a long query moves the problem: the maximum over k windows
 #   of unrelated code still rises with k, so it needs its own correction for k.
 #
-# The scale depends only on the query, so the lexical order of the hits never changes:
-# recall at any rank is exactly what it was. (With a `query_embedding`, which only the
-# Python API accepts, the smaller lexical part of a long query leaves the cosine part
-# relatively more say.) What changes is the size at which evidence counts as strong. A long
-# query that is on topic throughout becomes more confident with length; a few relevant
-# lines inside a long unrelated file do not reach the threshold, because at that size they
-# cannot be told from incidental matches.
+# The scale depends only on the query, so the lexical order of the hits never changes
+# (even across tiers under evidence-ratio ranking; see `calibrated_lexical_score` below).
+# (With a `query_embedding`, which only the Python API accepts, the smaller lexical part of
+# a long query leaves the cosine part relatively more say.) What changes is the size at
+# which evidence counts as strong. A long query that is on topic throughout becomes more
+# confident with length; a few relevant lines inside a long unrelated file do not reach the
+# threshold, because at that size they cannot be told from incidental matches.
 #
 # The reference is the typical size of the benchmark's short fixtures, on which the
 # threshold below is calibrated (their median is between 8 and 9). Queries up to that size
@@ -72,44 +74,46 @@ QUERY_SIZE_REFERENCE = 8.0
 # this threshold holds from 25 to 200 lines; it is not used to choose it.
 CONFIDENCE_THRESHOLD = 0.5
 
-# Minimum `score` for a Tier 2 cluster hit (`tier == "empirical_cluster"`) to be reported
-# as confident. It is stricter than `CONFIDENCE_THRESHOLD` because of how many clusters
-# there are, not because a cluster's score is worth less.
+# Minimum `score` for a Tier 2 cluster hit (`tier == "empirical_cluster"`) at the reference
+# catalog size (`CLUSTER_COUNT_REFERENCE = 167`) to be reported as confident. It is stricter
+# than `CONFIDENCE_THRESHOLD` because of how many clusters there are, not because a single
+# cluster's evidence is worth less per card.
 #
-# `no_confident_match` is a statement about the best of all candidates, and the threshold
-# above is calibrated for the best of 20 canonical cards. The default query path also
-# ranks the unmapped clusters (167 when this was written), and the best of 167 incidental
-# scores is higher than the best of 20. Measured on the benchmark's unrelated code (the 40
-# `negative` fixtures and the 300 `negative_long` windows) with 0.5 for both tiers:
+# `no_confident_match` is a statement about the best of all candidates, and the canonical
+# threshold is calibrated for the best of 20 canonical cards. The default query path also
+# ranks the unmapped clusters (`N = 167` in git-tracked `data/`, and hundreds to 10,000+ in
+# scaled out-of-git catalogs). The maximum of `N` incidental scores grows logarithmically in
+# `N` (extreme-value scaling for exponential-tail BM25 evidence):
 #
-# * one cluster card reached 0.5 less often than one canonical card (0.05% of card-query
-#   pairs against 0.12%). Per card the scores are not inflated: `tier_scale` in
-#   `suggest_invariants` does its job, and without it 75-95% of the unrelated queries had
-#   a confident cluster;
-# * yet some cluster reached 0.5 on 10% of the short negatives and 4-8% of the windows, on
-#   queries other than the 2-5% the canonical tier already got wrong. Taking the best of a
-#   random 20 of the clusters gave 1.9% on the short negatives, and the rate grew in
-#   proportion to the number drawn (3.1% at 40, 6.1% at 80, 10% at all 167);
-# * the hits came from 17 different clusters, and the shortest third of the cluster cards
-#   was the least often near the threshold, so neither a few noisy clusters nor short
-#   cards explain it.
+# * subsampling `N` in {20, 40, 80, 120, 167} from the committed Tier 2 clusters yields a
+#   linear p95 evidence slope in `ln(N)` of `0.594` on the 40 short negatives and `0.582` on
+#   the 300 independent `negative_long` windows (`CLUSTER_EVIDENCE_LOG_SLOPE = 0.60`);
+# * for `N <= CLUSTER_COUNT_REFERENCE`, `confidence_threshold_for` returns exactly
+#   `CLUSTER_CONFIDENCE_THRESHOLD` (`0.59`), never loosening below the compiled baseline;
+# * for `N > CLUSTER_COUNT_REFERENCE`, the evidence threshold shifts right by
+#   `e*_2(N) = e*(0.59) + CLUSTER_EVIDENCE_LOG_SLOPE * ln(N / CLUSTER_COUNT_REFERENCE)` and
+#   maps back to `[0, 1)` via `t_2(N) = e*_2(N) / (e*_2(N) + SCORE_HALF_SATURATION)`:
+#   `0.590` at N=167, `0.628` at N=878, `0.647` at N=2,361, `0.672` at N=10,000.
 #
-# The correction is therefore made to the decision and not to the score: `score`,
-# `bm25_score` and the order of the hits are what they were, and a cluster needs more
-# evidence before it is called confident. Scaling cluster scores down instead would make
-# a cluster look weaker than a canonical card with the same evidence, which per card it is
-# not, and no one factor fits: the cluster tier was confident four times as often as the
-# canonical tier on queries of up to 25 lines and no more often than it at 200.
+# Raw `score` and `bm25_score` are NEVER penalized: every hit retains its exact per-tier
+# evidence score. On lexical queries, confident hits always precede unconfident leads so an
+# unconfident Tier 2 cluster can never displace a confident Tier 1 canonical card; once a
+# cluster clears `t_2(N)`, confident hits compare by raw `score`. Among unconfident leads,
+# when the best canonical card is corroborated by at least two matched terms, Tier 2 leads
+# are scaled via `calibrated_lexical_score` (`e * e*_1 / e*_tier(N)` squashed with
+# `SCORE_HALF_SATURATION`); single-term stray canonical hits get no boost over multi-term
+# Tier 2 clusters. Because `length_scale` multiplies `e` identically for both tiers, it
+# cancels out within each group and never changes lexical hit order.
 #
-# The value comes from the rule used for `CONFIDENCE_THRESHOLD`, applied to the default
-# path as a whole: the lowest two-decimal score at which at most 5% of the negative split
-# gets a confident hit from either tier, the canonical tier keeping its own threshold. The
-# benchmark recomputes it on every run (`calibration.clusters`) and shows, next to the
-# measured rates, what one threshold for both tiers would give. It is not rounded up,
-# because the stricter bar has a cost, which the benchmark's `cluster_positive` split
-# measures on code a cluster does describe: the expected cluster was confident on 30% of
-# 660 mined member snippets at 0.5 and on 16% at 0.59, and on 38% and 22% of 334 snippets
-# written from the cluster labels.
+# The baseline value comes from the rule used for `CONFIDENCE_THRESHOLD`, applied to the
+# default path as a whole at `CLUSTER_COUNT_REFERENCE`: the lowest two-decimal score at
+# which at most 5% of the negative split gets a confident hit from either tier, the
+# canonical tier keeping its own threshold. The benchmark recomputes it on every run
+# (`calibration.clusters`) and shows, next to the measured rates, what one threshold for
+# both tiers would give. It is not rounded up, because the stricter bar has a cost, which
+# the benchmark's `cluster_positive` split measures on code a cluster does describe (see
+# `benchmarks/RESULTS.md` for both mined member snippets and label-written snippets at 0.50
+# vs 0.59).
 #
 # Applied this way the rule over-counts cluster errors. The negatives are only known to
 # match no canonical card, and clusters describe checks generic enough to occur in them:
@@ -127,17 +131,75 @@ CONFIDENCE_THRESHOLD = 0.5
 # The value depends on the number of clusters and on their vocabulary. Check it when
 # `data/mined/` is regenerated; the benchmark tests bound the with-clusters rate.
 CLUSTER_CONFIDENCE_THRESHOLD = 0.59
+CLUSTER_COUNT_REFERENCE = 167
+CLUSTER_EVIDENCE_LOG_SLOPE = 0.60
 
 
-def confidence_threshold_for(tier: str) -> float:
-    """Score a hit of `tier` must reach to be `confident` (see the two constants above)."""
-    return CLUSTER_CONFIDENCE_THRESHOLD if tier == "empirical_cluster" else CONFIDENCE_THRESHOLD
+def _evidence_for_score(score: float) -> float:
+    """Invert `score = e / (e + SCORE_HALF_SATURATION)` to raw length-normalized evidence `e`."""
+    return SCORE_HALF_SATURATION * score / (1.0 - score)
+
+
+_CANONICAL_EVIDENCE_THRESHOLD = _evidence_for_score(CONFIDENCE_THRESHOLD)
+_BASE_CLUSTER_EVIDENCE_THRESHOLD = _evidence_for_score(CLUSTER_CONFIDENCE_THRESHOLD)
+
+
+def confidence_threshold_for(tier: str, *, n_clusters: int | None = None) -> float:
+    """Score a hit of `tier` must reach to be `confident`.
+
+    For `canonical`, always returns `CONFIDENCE_THRESHOLD`. For `empirical_cluster`, returns
+    `CLUSTER_CONFIDENCE_THRESHOLD` when `n_clusters` is omitted or at most
+    `CLUSTER_COUNT_REFERENCE`, and applies extreme-value logarithmic scaling in evidence
+    space above `CLUSTER_COUNT_REFERENCE` to control multiple-comparisons false positives on
+    scaled catalogs.
+    """
+    if tier != "empirical_cluster":
+        return CONFIDENCE_THRESHOLD
+    if n_clusters is None or n_clusters <= CLUSTER_COUNT_REFERENCE:
+        return CLUSTER_CONFIDENCE_THRESHOLD
+    scaled_ev = _BASE_CLUSTER_EVIDENCE_THRESHOLD + CLUSTER_EVIDENCE_LOG_SLOPE * math.log(
+        n_clusters / CLUSTER_COUNT_REFERENCE
+    )
+    return scaled_ev / (scaled_ev + SCORE_HALF_SATURATION)
+
+
+def calibrated_lexical_score(
+    evidence: float,
+    tier: str,
+    *,
+    n_clusters: int | None = None,
+) -> float:
+    """Map length-normalized `evidence` onto the canonical confidence scale in `[0, 1)`.
+
+    Scales `evidence` by `e*(canonical) / e*(tier, n_clusters)` before applying the fixed
+    hyperbolic squash `e / (e + SCORE_HALF_SATURATION)`:
+
+    * for canonical cards, returns the exact unmodified lexical `score`;
+    * for Tier 2 clusters, `calibrated >= CONFIDENCE_THRESHOLD` iff `lexical >= t_2(N)`;
+    * for any pair of hits `(a, b)`, `calibrated(a) > calibrated(b)` iff
+      `bm25(a) / e*(tier_a, N) > bm25(b) / e*(tier_b, N)`, so query-length scaling cancels
+      out across tiers as well as within a tier.
+    """
+    if evidence <= 0.0:
+        return 0.0
+    if tier != "empirical_cluster":
+        scaled = evidence
+    else:
+        if n_clusters is None or n_clusters <= CLUSTER_COUNT_REFERENCE:
+            tier_ev = _BASE_CLUSTER_EVIDENCE_THRESHOLD
+        else:
+            tier_ev = _BASE_CLUSTER_EVIDENCE_THRESHOLD + CLUSTER_EVIDENCE_LOG_SLOPE * math.log(
+                n_clusters / CLUSTER_COUNT_REFERENCE
+            )
+        scaled = evidence * (_CANONICAL_EVIDENCE_THRESHOLD / tier_ev)
+    return scaled / (scaled + SCORE_HALF_SATURATION)
 
 
 # A low k1 saturates term frequency quickly: cards are short, and a word repeated across
 # a card's fields is one signal, not several.
 _BM25_K1 = 0.6
 _BM25_B = 0.75
+_BM25_K1_PLUS_1 = _BM25_K1 + 1.0
 
 
 def _query_weights(analysis: _Analysis) -> dict[str, float]:
@@ -166,30 +228,94 @@ def _length_scale(weights: dict[str, float]) -> float:
 
 
 class _Bm25Corpus:
-    """BM25 statistics over one tier's cards. Scores are raw (never rescaled per query)."""
+    """BM25 statistics and inverted postings index over one tier's cards.
 
-    def __init__(self, docs: list[list[str]]) -> None:
+    Scores are raw (never rescaled per query). Postings precompute the length-normalized TF
+    factor `freq * (k1 + 1) / (freq + norm[idx])` so Stage-1 candidate generation performs a
+    single multiply-add per posting and skips documents sharing zero query terms.
+    """
+
+    def __init__(self, docs: Sequence[Sequence[str]]) -> None:
         self.tfs = [Counter(doc) for doc in docs]
         self.lengths = [len(doc) for doc in docs]
         self.n_docs = len(docs)
         self.avgdl = (sum(self.lengths) / self.n_docs) if self.n_docs else 0.0
+        denom_avgdl = max(self.avgdl, 1.0)
+        self.norms = [
+            _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (length / denom_avgdl))
+            for length in self.lengths
+        ]
         self.df: Counter[str] = Counter()
-        for tf in self.tfs:
+        raw_postings: dict[str, list[tuple[int, float]]] = {}
+        for idx, (tf, norm) in enumerate(zip(self.tfs, self.norms, strict=True)):
             self.df.update(tf.keys())
+            for term, freq in tf.items():
+                tf_norm = (freq * _BM25_K1_PLUS_1) / (freq + norm)
+                raw_postings.setdefault(term, []).append((idx, tf_norm))
+        self.postings: dict[str, tuple[tuple[int, float], ...]] = {
+            term: tuple(plist) for term, plist in raw_postings.items()
+        }
+        n_docs = self.n_docs
+        self.idfs: dict[str, float] = {
+            term: math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+            for term, df in self.df.items()
+        }
+        self._zero_df_idf = math.log(1.0 + (n_docs + 0.5) / 0.5)
 
     def idf(self, term: str) -> float:
-        df = self.df.get(term, 0)
-        return math.log(1.0 + (self.n_docs - df + 0.5) / (df + 0.5))
+        return self.idfs.get(term, self._zero_df_idf)
 
     @property
     def unit_idf(self) -> float:
         """IDF of a term that occurs in exactly one document of this corpus."""
         return math.log(1.0 + (self.n_docs - 0.5) / 1.5)
 
+    def candidate_indices(
+        self,
+        weights: dict[str, float],
+        *,
+        pool_size: int | None = None,
+        allowed: frozenset[int] | None = None,
+    ) -> list[int]:
+        """Stage-1 inverted-index candidate selection using exact BM25 upper bounds.
+
+        Accumulates `weight * idf(term) * tf_norm` over both literal and concept postings.
+        Because Stage-2 scoring drops a concept only when one of its trigger tokens already
+        matched literally, the accumulated score is an exact upper bound on Stage-2 raw BM25.
+        Documents with zero overlapping terms are never visited.
+        """
+        if not weights or self.n_docs == 0:
+            return []
+        if allowed is not None and not allowed:
+            return []
+        acc: dict[int, float] = {}
+        postings = self.postings
+        idfs = self.idfs
+        for term, weight in weights.items():
+            plist = postings.get(term)
+            if not plist:
+                continue
+            w_idf = weight * idfs[term]
+            if allowed is None:
+                for doc_idx, tf_norm in plist:
+                    acc[doc_idx] = acc.get(doc_idx, 0.0) + w_idf * tf_norm
+            else:
+                for doc_idx, tf_norm in plist:
+                    if doc_idx in allowed:
+                        acc[doc_idx] = acc.get(doc_idx, 0.0) + w_idf * tf_norm
+        if pool_size is None or len(acc) <= pool_size:
+            return list(acc.keys())
+        return [
+            doc_idx
+            for doc_idx, _ in heapq.nsmallest(
+                pool_size, acc.items(), key=lambda pair: (-pair[1], pair[0])
+            )
+        ]
+
     def score(
         self,
         weights: dict[str, float],
-        triggers: dict[str, set[str]],
+        triggers: dict[str, set[str]] | object,
         idx: int,
     ) -> tuple[float, list[str]]:
         """Raw BM25 of the weighted query against document `idx`, plus the matched terms.
@@ -198,7 +324,8 @@ class _Bm25Corpus:
         query tokens that produced it already matched the document literally.
         """
         tf = self.tfs[idx]
-        norm = _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (self.lengths[idx] / max(self.avgdl, 1.0)))
+        norm = self.norms[idx]
+        idfs = self.idfs
         total = 0.0
         matched: list[str] = []
         credited: set[str] = set()
@@ -209,17 +336,17 @@ class _Bm25Corpus:
                 freq = tf.get(term, 0)
                 if not freq:
                     continue
-                if want_concept and credited.intersection(triggers.get(term, ())):
+                if want_concept and credited.intersection(triggers.get(term, ())):  # type: ignore[union-attr]
                     continue
-                total += weight * self.idf(term) * (freq * (_BM25_K1 + 1.0)) / (freq + norm)
+                total += weight * idfs[term] * (freq * _BM25_K1_PLUS_1) / (freq + norm)
                 matched.append(term)
                 if not want_concept:
                     credited.add(term)
         return total, matched
 
 
-def _matched_surface_terms(matched: list[str], surface: dict[str, str]) -> list[str]:
+def _matched_surface_terms(matched: list[str], surface: dict[str, str] | object) -> list[str]:
     """Human-readable evidence: literal query tokens, then `surface~concept` synonym hits."""
-    out = [surface[t] for t in matched if not t.startswith(_CONCEPT_PREFIX)]
-    out.extend(f"{surface[t]}{t}" for t in matched if t.startswith(_CONCEPT_PREFIX))
+    out = [surface[t] for t in matched if not t.startswith(_CONCEPT_PREFIX)]  # type: ignore[index]
+    out.extend(f"{surface[t]}{t}" for t in matched if t.startswith(_CONCEPT_PREFIX))  # type: ignore[index]
     return out
