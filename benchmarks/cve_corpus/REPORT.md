@@ -5,16 +5,18 @@ commit, archive those commits' diffs, and use the pre-fix code as retrieval quer
 nobody wrote against the catalog. This replaces the self-authored benchmark as the external
 check the audit (issue #21) asked for.
 
-**Status of the numbers.** Stages 1 and 2 are as first run (`results/coverage.json` holds
-the stage 1 counts). The stage 3 and 4 figures from the first version of the method were
-removed from `results/` because a review found that method counted the same code more than
-once, used labels that did not match the cards, and drew a conclusion the data does not
-support (section 3). Method 2 is fixed in this directory, and ranker query-length
+**Status of the numbers.** Stages 1 and 2 are as first run on 2026-12-03
+(`results/coverage.json` holds the stage 1 counts). The stage 3 and 4 figures from the first
+version of the method were removed from `results/` because a review found that method counted
+the same code more than once, used labels that did not match the cards, and drew a conclusion
+the data does not support (section 3). Method 2 is fixed in this directory, ranker query-length
 normalisation has since landed in `miner/src/invariant_miner/query/` (PR #37;
 `QUERY_SIZE_REFERENCE` and `_length_scale` now live in `query/bm25.py` and are applied in
-`query/ranker.py`); the
-full-corpus stage 3 and 4 results have **not** been regenerated yet, because that needs the
-local archive.
+`query/ranker.py`), and Stage 5 fix-diff guard mining is implemented in
+`benchmarks/cve_corpus/mine_fix_guards.py`. Full-corpus stage 3, 4, and 5 results have **not**
+been regenerated yet because no local full archive (`cve/advisories.sqlite` /
+`cve/patches.sqlite` or `.duckdb` twin) is present on disk and rebuilding all 26,864 commits
+takes ~7 hourly GitHub REST rate-limit windows (section 5).
 
 ## 1. Where the catalog stood
 
@@ -31,7 +33,7 @@ local archive.
 | 2. Archive the diff of every fix commit | `archive_patches.py` | `patches.sqlite` | done |
 | 3. Blind retrieval evaluation on pre-fix code | `eval_blind.py` | `eval.json`, `eval_summary.json`, `eval.md` | method 2 ready; regenerate |
 | 4. Abstention at matched false-positive rates | `abstention.py` | `abstention.json`, `abstention.md` | method 2 ready; regenerate |
-| 5. Mine guards from the fixes and grow the catalog | — | — | not started |
+| 5. Mine guards from the fixes and grow the catalog | `mine_fix_guards.py` | `fix_guards.sqlite` (opt. `mined_predicates.parquet`) | miner ready; run against archive |
 
 What the corpus is not: GitHub reviews advisories for package ecosystems (npm, pip, Composer,
 Maven, Go, Rust, RubyGems, NuGet and a few smaller ones). C and C++ projects and CVEs GitHub
@@ -177,16 +179,108 @@ Each produced a successful-looking run with wrong numbers.
    and never fetched again. Rate limits are now waited out, real refusals are stored as
    `forbidden`, and `error` rows are retried on the next run. *Pinned by tests.*
 
-## 5. What to do next
+## 5. Stage 5 implementation, archive status, and next steps
 
-1. Regenerate `results/` from the full archive with method 2 (`benchmarks/cve_corpus/eval_blind.py`,
-   then `benchmarks/cve_corpus/abstention.py`) against the length-normalised ranker, and
-   replace section 3's first-run table with it.
+### Local archive status and GitHub API rate-limit math (checked 2026-12-06 UTC)
+
+No full local archive (`advisories.sqlite`, `patches.sqlite`, `advisories.jsonl`, or legacy
+`.duckdb` twins) is present on disk, so full-corpus Method-2 stage 3/4 metrics have **not**
+been regenerated in `results/` (`results/coverage.json` remains unchanged from 2026-12-03).
+
+Authenticated GitHub REST `core` quota at check time: **4,109 / 5,000** remaining before the
+bounded smoke test below (**3,661 / 5,000** remaining across the shared token afterward; window
+reset at Unix timestamp `1796524475`). Rebuilding and mining the full 2026-12-03 corpus at
+5,000 requests/hour requires:
+
+* **Stage 1 (`collect_advisories.py`)**: ~383 cursor-paginated pages (`ceil(38,230 / 100)`,
+  plus any newer reviewed advisories) → **~383+** REST calls (~5 min).
+* **Stage 2 (`archive_patches.py`)**: 1 commit call per unique commit (`26,864`) + 1 repo
+  licence call per unique repository (`5,979`) = **32,843** REST calls (plus rare raw-diff
+  fallbacks). Stages 1 + 2 combined need **~33,226** REST calls (**~6.65 hours** minimum across
+  ~7 hourly windows).
+* **Stages 3 & 4 (`eval_blind.py`, `abstention.py`)**: **0** API calls (read `cve/` locally).
+* **Stage 5 (`mine_fix_guards.py`)**: 1 commit metadata call (`GET /repos/{repo}/commits/{sha}`)
+  to resolve the parent SHA and modified files (commits whose archived `patches.sqlite` entry
+  proves zero mineable source files are skipped locally with 0 calls), plus 2 whole-file
+  fetches (`GET /repos/{repo}/contents/{path}?ref=...` at parent SHA and commit SHA) per
+  modified authored, non-test, extractor-supported file. For `N` non-skipped commits touching
+  an average of `f` mineable modified files, budget roughly `N × (1 + 2f)` core calls (for
+  example, `20` commits in the bounded pilot examined `56` files). Both `archive_patches.py`
+  and `mine_fix_guards.py` are resumable and wait out primary and secondary `403`/`429` rate
+  limits via `archive_patches.rate_limit_wait`.
+
+### Bounded live smoke test (20 commits, git-ignored `cve/pilot/`)
+
+To verify the full pipeline end-to-end without overwriting `results/coverage.json` or waiting
+hours on quota, we ran Stage 1 (`--limit-pages 1`: 100 recent reviewed advisories — 98
+fix-linked, 1 `pr_only`, 1 `no_link`, 26 distinct repos), Stage 2 (`--max-commits 20`: all 20
+`ok`), Stage 3 (`eval_blind.py`), and Stage 5 (`mine_fix_guards.py --limit 20 --export-parquet`)
+into git-ignored `cve/pilot/`:
+
+* **Stage 3 (Method 2 on 19 deduplicated pilot fixtures: 3 covered, 16 uncovered)** — smoke
+  test only, not comparable to a full-corpus run: `recall@1 = 0.000`, `recall@3 = 0.000`,
+  `answered_rate = 0.333`, `fp_rate_on_uncovered = 0.000` (0/16).
+* **Stage 5 (`mine_fix_guards.py` on 20 commits)**: statuses `ok: 7`, `no_guards: 10`,
+  `no_mineable_files: 2`, `too_many_files: 1`; `56` files examined, `35` skipped; `8` guard
+  extractions deduplicated by `predicate_id` (across release-branch back-ports) to **`5` unique
+  guards** (`3` permissive MIT in JavaScript/TypeScript, `2` non-permissive GPL-3.0 in Python
+  strictly stripped to ADR-7 identifier-abstracted shapes with `raw_expression = NULL`,
+  `context_snippet = NULL`, and sorted `variable_names`). Re-running with `--resume` processed
+  `0` commits (`20` skipped). Exported `mined_predicates.parquet` matched the exact 13-column
+  DuckDB schema of `data/mined/mined_predicates.parquet`.
+
+### Stage 5 script (`mine_fix_guards.py`)
+
+* Reads fix commits from `cve/patches.sqlite` (falling back to `cve/advisories.sqlite` when
+  `patches.sqlite` is absent) and merges `ghsa_id` and CWE labels across back-port commits that
+  produce the same `predicate_id`.
+* Filters modified/renamed pre-existing files with `paths.py` (`is_query_source` /
+  `is_vendored`) intersected with `invariant_miner.extractors.EXT_LANGUAGE` (plus extractor
+  extensions outside `paths.SOURCE_EXT` such as `.zig` and `.sql`), excluding unit tests,
+  vendored/generated files, created/deleted files, binary files, and files above
+  `--max-file-bytes` (default 400,000).
+* Extracts newly introduced guards via `invariant_miner.diff_miner.new_guards_between` +
+  `enrich_predicate`, using exact added `+` line ranges parsed from `files[].patch` (with
+  `difflib` fallback when a modified file's patch is omitted).
+* Holds whole pre- and post-fix files only in memory and **strictly enforces ADR-7** in both
+  `fix_guards.sqlite` (reinforced by a SQLite `CHECK` constraint) and `--export-parquet`
+  (verified with `is_abstracted_shape` before writing).
+* Supports `--limit`, `--resume` / `--no-resume`, `--permissive-only`, `--skip-merges`,
+  `--export-parquet`, `--summary-out`, `--json`, and injectable `CommitFetcher` / `opener` for
+  offline unit testing (`test_mine_fix_guards.py`). Handles primary/secondary `403`/`429` rate
+  limits, transient `5xx`/network timeouts, and commits completed progress before re-raising on
+  persistent throttling.
+
+### Reproduction commands
+
+```bash
+# 1. Full archive rebuild (resumable; ~33.2k REST calls, ~7 h at 5,000 req/h)
+python benchmarks/cve_corpus/collect_advisories.py --out-dir cve
+python benchmarks/cve_corpus/archive_patches.py --db cve/patches.sqlite
+
+# 2. Method-2 blind evaluation & abstention (offline once cve/ is built)
+python benchmarks/cve_corpus/eval_blind.py --db cve/patches.sqlite --out-dir cve
+python benchmarks/cve_corpus/abstention.py --eval cve/eval.json --out-dir cve
+cp cve/eval_summary.json cve/eval.md cve/abstention.json cve/abstention.md \
+   benchmarks/cve_corpus/results/
+
+# 3. Stage 5 whole-file guard mining (resumable; ADR-7 enforced on every row)
+python benchmarks/cve_corpus/mine_fix_guards.py \
+  --patches-db cve/patches.sqlite \
+  --out-db cve/fix_guards.sqlite \
+  --resume \
+  --export-parquet cve/mined_predicates.parquet
+# Pass --permissive-only to skip non-permissive repos, or --limit N for bounded batches.
+```
+
+### Remaining work
+
+1. Run the Stage 1 + 2 full archive rebuild across rate-limit windows, regenerate Method-2
+   `results/` (`eval_blind.py` + `abstention.py`), and replace section 3's first-run table.
 2. **Done (PR #37):** query-length normalisation (`QUERY_SIZE_REFERENCE = 8.0`) landed in
    `miner/src/invariant_miner/query/` (`query/bm25.py`, applied in `query/ranker.py`,
    re-exported from `invariant_miner.query`) and long negatives (`negative_long`) were added to
-   `benchmarks/`. Running stage 3 again on the full archive will now measure retrieval quality
-   rather than query size.
-3. Stage 5 is the point of the corpus: mine the guards the fixes added. The archive holds diff
-   hunks, and the tree-sitter guard extractor needs whole pre- and post-fix files, so that
-   stage needs a per-commit fetch of the touched files.
+   `benchmarks/`.
+3. **Miner implemented (`mine_fix_guards.py`):** run Stage 5 in resumable batches against the
+   rebuilt archive (keep `cve/` out of Git), cluster mined `bugfix_diff` guards by CWE support,
+   and review candidate new Tier 1 invariant cards.
