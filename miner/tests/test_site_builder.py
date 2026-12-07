@@ -534,22 +534,34 @@ def test_paper_separates_negative_fpr_table_and_preserves_bundle_invariants(buil
         "Max top score",
     ]
     assert len(_table_headers(paper_html, "paper-tbl-long-neg")) == 7
+    assert _table_headers(paper_html, "paper-tbl-cluster-pos") == [
+        "Source",
+        "Queries (Clusters)",
+        "Recall@1 (95% CI)",
+        "Recall@3 / @5",
+        "Confident (dual)",
+        "Confident (0.50)",
+    ]
 
     # `paper.js` must populate `#paper-tbl-bench` strictly from positive splits and hydrate
     # `#paper-tbl-neg` with the negative-split FPR and single-threshold ablation rows.
     bench_idx = paper_js.index('getElementById("paper-tbl-bench")')
     neg_idx = paper_js.index('getElementById("paper-tbl-neg")')
     long_idx = paper_js.index('getElementById("paper-tbl-long-neg")')
-    assert bench_idx < neg_idx < long_idx
+    cp_idx = paper_js.index('getElementById("paper-tbl-cluster-pos")')
+    assert bench_idx < neg_idx < long_idx < cp_idx
     bench_block = paper_js[bench_idx:neg_idx]
     neg_block = paper_js[neg_idx:long_idx]
+    cp_block = paper_js[cp_idx:]
     assert "false_positive_rate" not in bench_block
     assert "single_threshold" not in bench_block
     assert "splits.negative" not in bench_block
     for key in ("splits.negative", "false_positive_rate", "single_threshold", "max_top_score"):
         assert key in neg_block
+    for key in ("splits.cluster_positive", "from_labels", "mined", "expected_confident"):
+        assert key in cp_block
 
-    # `data.json` carries every field `#paper-tbl-neg` reads.
+    # `data.json` carries every field `#paper-tbl-neg` and `#paper-tbl-cluster-pos` read.
     bench = payload["benchmark"]
     assert isinstance(bench["confidence_threshold"], (int, float))
     assert isinstance(bench["cluster_confidence_threshold"], (int, float))
@@ -557,6 +569,12 @@ def test_paper_separates_negative_fpr_table_and_preserves_bundle_invariants(buil
     for entry in (neg["methods"]["hybrid"], neg["methods"]["hybrid_with_clusters"], neg["single_threshold"]):
         for field in ("false_positive_rate", "false_positive_rate_ci95", "false_positives", "num_tasks"):
             assert field in entry
+    cp_sources = bench["splits"]["cluster_positive"]["by_source"]
+    for src_name in ("from_labels", "mined"):
+        src = cp_sources[src_name]
+        for field in ("num_tasks", "clusters_covered", "recall@1", "recall@1_ci95", "recall@3", "recall@5", "expected_confident"):
+            assert field in src
+        assert "expected_confident" in src["single_threshold"]
 
     # Continuous section 3 numbering with `#cve-blind` anchor kept intact, and CI-aligned pytest runs.
     assert 'href="#cve-blind">3.2 ' in paper_html
