@@ -226,24 +226,54 @@
       const negLong = bench && bench.splits && bench.splits.negative_long;
       if (!negLong || !negLong.by_length) {
         tbody.appendChild(el("tr", {}, [el("td", { colspan: "7", text: "No long-negative data in this build." })]));
-        return;
+      } else {
+        const lengths = Object.keys(negLong.by_length).sort((a, b) => Number(a) - Number(b));
+        for (const len of lengths) {
+          const row = negLong.by_length[len];
+          const methods = row.methods || {};
+          const unnorm = row.unnormalised || {};
+          tbody.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "row", class: "num", text: fmtInt(Number(len)) }),
+              el("td", { class: "num", text: fmtInt(row.windows) }),
+              el("td", { class: "num", text: fmtInt(Math.round(row.median_tokens)) }),
+              el("td", { class: "num", text: fmtFpCell(methods.hybrid) }),
+              el("td", { class: "num", text: fmtFpCell(methods.hybrid_with_clusters) }),
+              el("td", { class: "num", text: fmtFpCell(row.single_threshold) }),
+              el("td", { class: "num", text: fmtFpCell(unnorm.hybrid) }),
+            ])
+          );
+        }
       }
-      const lengths = Object.keys(negLong.by_length).sort((a, b) => Number(a) - Number(b));
-      for (const len of lengths) {
-        const row = negLong.by_length[len];
-        const methods = row.methods || {};
-        const unnorm = row.unnormalised || {};
+    }
+
+    const cpTbl = document.getElementById("paper-tbl-cluster-pos");
+    if (cpTbl) {
+      const tbody = cpTbl.querySelector("tbody");
+      clear(tbody);
+      const cp = bench && bench.splits && bench.splits.cluster_positive;
+      const bySource = cp && cp.by_source;
+      if (!bySource) {
         tbody.appendChild(
-          el("tr", {}, [
-            el("th", { scope: "row", class: "num", text: fmtInt(Number(len)) }),
-            el("td", { class: "num", text: fmtInt(row.windows) }),
-            el("td", { class: "num", text: fmtInt(Math.round(row.median_tokens)) }),
-            el("td", { class: "num", text: fmtFpCell(methods.hybrid) }),
-            el("td", { class: "num", text: fmtFpCell(methods.hybrid_with_clusters) }),
-            el("td", { class: "num", text: fmtFpCell(row.single_threshold) }),
-            el("td", { class: "num", text: fmtFpCell(unnorm.hybrid) }),
-          ])
+          el("tr", {}, [el("td", { colspan: "6", text: "No cluster-positive data in this build." })])
         );
+      } else {
+        for (const srcName of ["from_labels", "mined"]) {
+          const src = bySource[srcName];
+          if (!src) continue;
+          const ci = src["recall@1_ci95"] || [null, null];
+          const st = src.single_threshold || {};
+          tbody.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "row", text: srcName }),
+              el("td", { class: "num", text: `${fmtInt(src.num_tasks)} (${fmtInt(src.clusters_covered)})` }),
+              el("td", { class: "num", text: `${fmtRate(src["recall@1"])} (${fmtRate(ci[0])}–${fmtRate(ci[1])})` }),
+              el("td", { class: "num", text: `${fmtRate(src["recall@3"])} / ${fmtRate(src["recall@5"])}` }),
+              el("td", { class: "num", text: fmtRate(src.expected_confident) }),
+              el("td", { class: "num", text: fmtRate(st.expected_confident) }),
+            ])
+          );
+        }
       }
     }
   }
