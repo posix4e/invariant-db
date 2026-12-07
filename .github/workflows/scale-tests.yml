@@ -1,0 +1,65 @@
+name: Scale Pipeline Validation
+
+# Validates the optional `[scale]` extra (`fastembed`, `hnswlib`, `igraph`, `leidenalg`)
+# on a weekly schedule and on manual dispatch. Core PR validation (`db-and-miner.yml`)
+# remains zero-extra and pinned to `miner/constraints.txt`.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scale-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: miner/pyproject.toml
+
+      - name: Install invariant-miner with [dev,scale] extras
+        run: pip install -e "./miner[dev,scale]"
+
+      - name: Confirm optional [scale] packages are importable
+        run: |
+          python - <<'PY'
+          import fastembed
+          import hnswlib
+          import igraph
+          import leidenalg
+
+          print(
+              "scale deps ok:",
+              fastembed.__name__,
+              hnswlib.__name__,
+              igraph.__version__,
+              leidenalg.__version__,
+          )
+          PY
+
+      - name: Run scale, clustering, harvest, sampler, and review tests
+        run: |
+          pytest -v \
+            miner/tests/test_scale_pipeline.py \
+            miner/tests/test_clustering.py \
+            miner/tests/test_harvest.py \
+            miner/tests/test_sampler.py \
+            miner/tests/test_cluster_review.py \
+            miner/tests/test_build_scaled_shards.py

@@ -17,10 +17,20 @@ from typing import Any, NoReturn
 
 import duckdb
 
+from invariant_miner.cluster_labeler import (
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_LINK_THRESHOLD,
+    DEFAULT_MAX_TOKENS,
+    SUPPORTED_PROVIDERS,
+    label_clusters_batch,
+)
 from invariant_miner.cluster_review import (
+    DEFAULT_AUDIT_SAMPLE_SIZE,
+    DEFAULT_AUDIT_SEED,
     DEFAULT_REVIEW_SAMPLES,
     apply_cluster_labels,
     dump_clusters_for_review,
+    sample_clusters_for_audit,
 )
 from invariant_miner.exporter import export_catalog_clean, verify_catalog_up_to_date
 from invariant_miner.lean_check import (
@@ -450,6 +460,137 @@ def build_parser() -> argparse.ArgumentParser:
         help="Random member samples per cluster.",
     )
 
+    sa = sub.add_parser(
+        "sample-audit",
+        parents=[json_parent],
+        help="Write a deterministic stratified audit sample of clusters for manual/LLM QA.",
+    )
+    sa.add_argument("--out", required=True, help="Output JSON file path.")
+    sa.add_argument(
+        "--sample-size",
+        type=_positive_int,
+        default=DEFAULT_AUDIT_SAMPLE_SIZE,
+        help=f"Target number of clusters to sample (default {DEFAULT_AUDIT_SAMPLE_SIZE}).",
+    )
+    sa.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_AUDIT_SEED,
+        help=f"Deterministic sampling seed (default {DEFAULT_AUDIT_SEED}).",
+    )
+    sa.add_argument(
+        "--max-samples",
+        type=_positive_int,
+        default=DEFAULT_REVIEW_SAMPLES,
+        help="Random member samples per sampled cluster.",
+    )
+    sa.add_argument(
+        "--include-noise",
+        action="store_true",
+        help="Include clusters currently tagged as Noise in the audit pool.",
+    )
+
+    lc = sub.add_parser(
+        "label-clusters",
+        parents=[json_parent],
+        help=(
+            "Label clusters in batches via an OpenAI- or Anthropic-compatible API, "
+            "or emit offline --dry-run request JSONL with zero API key."
+        ),
+    )
+    lc.add_argument(
+        "--out",
+        required=True,
+        help="Output batch request JSONL (--dry-run) or validated cluster_labels.json (live).",
+    )
+    lc.add_argument(
+        "--input",
+        default=None,
+        help="Optional pre-dumped JSON from dump-clusters or sample-audit (default: read from DB).",
+    )
+    lc.add_argument(
+        "--provider",
+        choices=SUPPORTED_PROVIDERS,
+        default="openai",
+        help="Endpoint dialect (default: openai).",
+    )
+    lc.add_argument(
+        "--model",
+        default=None,
+        help="Model identifier (default: provider-specific default).",
+    )
+    lc.add_argument(
+        "--base-url",
+        default=None,
+        help="Override API base URL for compatible endpoints (e.g. local proxy/vLLM).",
+    )
+    lc.add_argument(
+        "--api-key-env",
+        default=None,
+        help="Environment variable holding the API key (default: OPENAI_API_KEY / ANTHROPIC_API_KEY).",
+    )
+    lc.add_argument(
+        "--batch-size",
+        type=_positive_int,
+        default=DEFAULT_BATCH_SIZE,
+        help=f"Clusters per request batch (default {DEFAULT_BATCH_SIZE}).",
+    )
+    lc.add_argument(
+        "--max-samples",
+        type=_positive_int,
+        default=DEFAULT_REVIEW_SAMPLES,
+        help="Random member samples per cluster when reading from DB.",
+    )
+    lc.add_argument(
+        "--max-tokens",
+        type=_positive_int,
+        default=DEFAULT_MAX_TOKENS,
+        help=f"Max output tokens per batch request (default {DEFAULT_MAX_TOKENS}).",
+    )
+    lc.add_argument(
+        "--link-threshold",
+        type=float,
+        default=DEFAULT_LINK_THRESHOLD,
+        help=f"Minimum supporting_samples / reviewed_samples share for Tier 1 links (default {DEFAULT_LINK_THRESHOLD}).",
+    )
+    lc.add_argument(
+        "--timeout",
+        type=float,
+        default=60.0,
+        help="HTTP request timeout in seconds (default 60.0).",
+    )
+    lc.add_argument(
+        "--max-retries",
+        type=int,
+        default=2,
+        help="Retry count on HTTP 429/5xx responses (default 2).",
+    )
+    lc.add_argument(
+        "--rubric",
+        default=None,
+        help="Optional path to review rubric Markdown (default: data/curation/REVIEW_INSTRUCTIONS.md).",
+    )
+    lc.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip clusters already saved in --out (or --existing) and merge new batches incrementally.",
+    )
+    lc.add_argument(
+        "--existing",
+        default=None,
+        help="Optional existing cluster_labels.json whose cluster_ids to skip.",
+    )
+    lc.add_argument(
+        "--exclude-noise",
+        action="store_true",
+        help="Exclude clusters currently marked Noise before batching.",
+    )
+    lc.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Emit deterministic batch request JSONL offline without requiring an API key.",
+    )
+
     ac = sub.add_parser(
         "apply-cluster-labels",
         parents=[json_parent],
@@ -656,6 +797,53 @@ def _run(args: argparse.Namespace) -> int:
         if args.command == "dump-clusters":
             count = dump_clusters_for_review(conn, args.out, max_samples=args.max_samples)
             _emit({"status": "dumped", "clusters": count, "out": args.out})
+            return 0
+
+        if args.command == "sample-audit":
+            summary = sample_clusters_for_audit(
+                conn,
+                args.out,
+                sample_size=args.sample_size,
+                seed=args.seed,
+                max_samples=args.max_samples,
+                include_noise=args.include_noise,
+            )
+            _emit({"status": "sampled", **summary})
+            return 0
+
+        if args.command == "label-clusters":
+            report = label_clusters_batch(
+                conn,
+                out_path=args.out,
+                input_path=args.input,
+                data_dir=data_dir,
+                rubric_path=args.rubric,
+                provider=args.provider,
+                model=args.model,
+                base_url=args.base_url,
+                api_key_env=args.api_key_env,
+                batch_size=args.batch_size,
+                max_samples=args.max_samples,
+                max_tokens=args.max_tokens,
+                link_threshold=args.link_threshold,
+                timeout=args.timeout,
+                max_retries=args.max_retries,
+                resume=args.resume,
+                existing_labels_path=args.existing,
+                exclude_noise=args.exclude_noise,
+                dry_run=args.dry_run,
+            )
+            if report["status"] == "partial_error":
+                raise CliError(
+                    f"{report['batches_failed']} batch(es) failed validation or HTTP requests",
+                    code="labeling_failed",
+                    saved_clusters=report["saved_clusters"],
+                    batches_succeeded=report["batches_succeeded"],
+                    batches_failed=report["batches_failed"],
+                    errors=report["errors"][:20],
+                    out=report["out"],
+                )
+            _emit(report)
             return 0
 
         if args.command == "build-site":

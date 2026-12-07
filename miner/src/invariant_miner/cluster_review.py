@@ -23,6 +23,8 @@ from invariant_miner.exporter import PATTERN_METADATA
 NOISE_HINT = "Noise"
 VALID_STRUCTURAL_HINTS = frozenset(PATTERN_METADATA) | {NOISE_HINT}
 DEFAULT_REVIEW_SAMPLES = 15
+DEFAULT_AUDIT_SAMPLE_SIZE = 200
+DEFAULT_AUDIT_SEED = 42
 
 
 def _seed_for(cluster_id: str, seed: int) -> int:
@@ -30,20 +32,35 @@ def _seed_for(cluster_id: str, seed: int) -> int:
     return int(digest[:12], 16)
 
 
-def dump_clusters_for_review(
+def _size_bucket(member_count: int) -> str:
+    if member_count < 15:
+        return "small"
+    if member_count < 50:
+        return "medium"
+    if member_count < 150:
+        return "large"
+    return "xlarge"
+
+
+def build_cluster_review_records(
     conn: duckdb.DuckDBPyConnection,
-    out_path: str | Path,
+    *,
     max_samples: int = DEFAULT_REVIEW_SAMPLES,
     seed: int = 0,
-) -> int:
-    """Export every cluster with member statistics and a seeded random sample of members."""
+    include_noise: bool = True,
+) -> list[dict[str, Any]]:
+    """Build deterministic cluster review records with seeded random member samples."""
+    where_clause = "" if include_noise else "WHERE COALESCE(structural_hint, '') <> 'Noise'"
     clusters = conn.execute(
-        """
+        f"""
         SELECT cluster_id, member_count, label, structural_hint, domain_hints
         FROM invariant_clusters
+        {where_clause}
         ORDER BY member_count DESC, cluster_id ASC
         """
     ).fetchall()
+    if not clusters:
+        return []
 
     members = conn.execute(
         """
@@ -104,11 +121,186 @@ def dump_clusters_for_review(
                 ],
             }
         )
+    return payload
 
+
+def dump_clusters_for_review(
+    conn: duckdb.DuckDBPyConnection,
+    out_path: str | Path,
+    max_samples: int = DEFAULT_REVIEW_SAMPLES,
+    seed: int = 0,
+) -> int:
+    """Export every cluster with member statistics and a seeded random sample of members."""
+    payload = build_cluster_review_records(conn, max_samples=max_samples, seed=seed)
     dest = Path(out_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return len(payload)
+
+
+def _allocate_strata(
+    strata: dict[tuple[str, str], list[dict[str, Any]]],
+    sample_size: int,
+) -> dict[tuple[str, str], int]:
+    """Deterministically allocate `sample_size` slots across `(structural_hint, size_bucket)`."""
+    keys = sorted(strata)
+    total = sum(len(strata[k]) for k in keys)
+    if sample_size >= total:
+        return {k: len(strata[k]) for k in keys}
+
+    if len(keys) > sample_size:
+        alloc = {k: 0 for k in keys}
+        # First represent as many distinct structural hints as possible (largest bucket per hint).
+        by_hint: dict[str, list[tuple[str, str]]] = {}
+        for k in keys:
+            by_hint.setdefault(k[0], []).append(k)
+        hint_order = sorted(
+            by_hint,
+            key=lambda h: (-sum(len(strata[k]) for k in by_hint[h]), h),
+        )
+        picked = 0
+        for hint in hint_order:
+            if picked >= sample_size:
+                break
+            best_key = min(by_hint[hint], key=lambda k: (-len(strata[k]), k))
+            alloc[best_key] = 1
+            picked += 1
+        if picked < sample_size:
+            remaining_keys = sorted(
+                (k for k in keys if alloc[k] == 0),
+                key=lambda k: (-len(strata[k]), k),
+            )
+            for k in remaining_keys[: sample_size - picked]:
+                alloc[k] = 1
+        return alloc
+
+    # Guarantee at least 1 cluster from every non-empty stratum, then distribute surplus
+    # proportionally to residual capacity via deterministic largest-remainder rounding.
+    alloc = {k: 1 for k in keys}
+    surplus = sample_size - len(keys)
+    capacities = {k: len(strata[k]) - 1 for k in keys}
+    total_cap = sum(capacities.values())
+    if surplus <= 0 or total_cap <= 0:
+        return alloc
+
+    remainders: list[tuple[float, int, tuple[str, str]]] = []
+    assigned = 0
+    for k in keys:
+        cap = capacities[k]
+        exact = (surplus * cap) / total_cap
+        whole = min(cap, int(exact))
+        alloc[k] += whole
+        assigned += whole
+        if alloc[k] < len(strata[k]):
+            remainders.append((exact - whole, cap, k))
+
+    leftover = surplus - assigned
+    remainders.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    for _rem, _cap, k in remainders[:leftover]:
+        alloc[k] += 1
+    return alloc
+
+
+def sample_clusters_for_audit(
+    conn: duckdb.DuckDBPyConnection,
+    out_path: str | Path,
+    *,
+    sample_size: int = DEFAULT_AUDIT_SAMPLE_SIZE,
+    seed: int = DEFAULT_AUDIT_SEED,
+    max_samples: int = DEFAULT_REVIEW_SAMPLES,
+    member_seed: int = 0,
+    include_noise: bool = False,
+) -> dict[str, Any]:
+    """Write a deterministic stratified audit sample of clusters by `(structural_hint, size_bucket)`.
+
+    Member samples inside each cluster use `member_seed` (default `0`) so sampled snippets stay
+    identical to `dump_clusters_for_review`; cluster selection uses SHA-256-seeded `seed`.
+    """
+    if sample_size < 1:
+        raise ValueError(f"sample_size must be >= 1, got {sample_size}")
+    if max_samples < 1:
+        raise ValueError(f"max_samples must be >= 1, got {max_samples}")
+
+    population = build_cluster_review_records(
+        conn,
+        max_samples=max_samples,
+        seed=member_seed,
+        include_noise=include_noise,
+    )
+    strata: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for rec in population:
+        hint = str(rec.get("current_structural_hint") or "Unknown")
+        bucket = _size_bucket(int(rec["member_count"]))
+        strata.setdefault((hint, bucket), []).append(rec)
+
+    alloc = _allocate_strata(strata, sample_size)
+    selected: list[dict[str, Any]] = []
+    strata_summary: dict[str, dict[str, int]] = {}
+    hint_pop: Counter[str] = Counter()
+    hint_sampled: Counter[str] = Counter()
+    bucket_pop: Counter[str] = Counter()
+    bucket_sampled: Counter[str] = Counter()
+
+    for key in sorted(strata):
+        hint, bucket = key
+        items = sorted(strata[key], key=lambda r: str(r["cluster_id"]))
+        take = alloc.get(key, 0)
+        label = f"{hint}|{bucket}"
+        strata_summary[label] = {"population": len(items), "sampled": take}
+        hint_pop[hint] += len(items)
+        hint_sampled[hint] += take
+        bucket_pop[bucket] += len(items)
+        bucket_sampled[bucket] += take
+        if take <= 0:
+            continue
+        shuffled = list(items)
+        random.Random(_seed_for(f"audit:{label}", seed)).shuffle(shuffled)
+        for rec in shuffled[:take]:
+            enriched = dict(rec)
+            enriched["audit_stratum"] = {"structural_hint": hint, "size_bucket": bucket}
+            selected.append(enriched)
+
+    selected.sort(key=lambda r: (-int(r["member_count"]), str(r["cluster_id"])))
+
+    by_hint = {
+        hint: {"population": hint_pop[hint], "sampled": hint_sampled[hint]}
+        for hint in sorted(hint_pop)
+    }
+    bucket_order = ("small", "medium", "large", "xlarge")
+    by_bucket = {
+        b: {"population": bucket_pop[b], "sampled": bucket_sampled[b]}
+        for b in bucket_order
+        if bucket_pop[b]
+    }
+
+    document: dict[str, Any] = {
+        "version": 1,
+        "seed": seed,
+        "member_seed": member_seed,
+        "requested_sample_size": sample_size,
+        "actual_sample_size": len(selected),
+        "population_size": len(population),
+        "include_noise": include_noise,
+        "strata": strata_summary,
+        "by_structural_hint": by_hint,
+        "by_size_bucket": by_bucket,
+        "clusters": selected,
+    }
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    return {
+        "out": str(dest),
+        "seed": seed,
+        "requested_sample_size": sample_size,
+        "actual_sample_size": len(selected),
+        "population_size": len(population),
+        "include_noise": include_noise,
+        "strata_count": len(strata_summary),
+        "by_structural_hint": by_hint,
+        "by_size_bucket": by_bucket,
+    }
 
 
 def load_label_entries(labels_path: str | Path) -> list[dict[str, Any]]:
