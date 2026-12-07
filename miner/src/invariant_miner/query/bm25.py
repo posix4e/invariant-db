@@ -106,15 +106,23 @@ CONFIDENCE_THRESHOLD = 0.5
 # gets a confident hit from either tier, the canonical tier keeping its own threshold. The
 # benchmark recomputes it on every run (`calibration.clusters`) and shows, next to the
 # measured rates, what one threshold for both tiers would give. It is not rounded up,
-# because the stricter bar has a cost the benchmark cannot show (no fixture is labelled
-# with a cluster): queried with the mined code a cluster was built from, 990 snippets of
-# 165 clusters, that cluster was confident for 29% at 0.5, 16% at 0.59 and 14% at 0.6.
+# because the stricter bar has a cost, which the benchmark's `cluster_positive` split
+# measures on code a cluster does describe: the expected cluster was confident on 30% of
+# 660 mined member snippets at 0.5 and on 16% at 0.59, and on 38% and 22% of 334 snippets
+# written from the cluster labels.
 #
-# The rule also over-counts cluster errors. The negatives are only known to match no
-# canonical card, and clusters describe checks generic enough to occur in them: fixture
-# `neg-ind-19` rejects a version string that does not split into three parts, and the
-# cluster it scored 0.58 on is "Split string has the expected number of parts". Negatives
-# checked against the clusters as well would probably give a lower threshold than this.
+# Applied this way the rule over-counts cluster errors. The negatives are only known to
+# match no canonical card, and clusters describe checks generic enough to occur in them:
+# fixture `neg-ind-19` rejects a version string that does not split into three parts, and
+# the cluster it scored 0.58 on is "Split string has the expected number of parts". That
+# one fixture is what puts the rule at 0.59. The benchmark records which clusters fairly
+# describe each negative (`fair_clusters` in benchmarks/fixtures.json), and with such
+# matches not counted the same rule gives 0.53. The constant is stricter than that rule
+# requires. How far to lower it is a trade the benchmark quantifies and does not settle:
+# its table of other Tier 2 thresholds (benchmarks/RESULTS.md) gives, for every value
+# from 0.50 to 0.65, the unrelated code let through and the cluster matches kept. On the
+# long negatives, where fair matches are not labelled, 2.7% of the windows were confident
+# at 0.59, 3.7% at 0.56 and 5.0% at 0.53, which is the most the tests allow.
 #
 # The value depends on the number of clusters and on their vocabulary. Check it when
 # `data/mined/` is regenerated; the benchmark tests bound the with-clusters rate.

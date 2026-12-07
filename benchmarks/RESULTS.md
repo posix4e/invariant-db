@@ -5,11 +5,15 @@ hand: change the fixtures or the ranker and regenerate. -->
 
 ## Read this first
 
-- Every positive fixture and every short negative was written with the catalog cards
-  in view: by the maintainers, by the auditor of issue #26, and by one further author
-  working from the card list. The long negatives are model-written files on assigned
-  topics. **None of them is blind-labelled**, none is code sampled from real
-  repositories, and no expected answer was checked by a second labeller.
+- Every fixture for a canonical invariant and every short negative was written with
+  the catalog cards in view: by the maintainers, by the auditor of issue #26, and by
+  one further author working from the card list. The long negatives are model-written
+  files on assigned topics. **None of them is blind-labelled**, none is code sampled
+  from real repositories, and no expected answer was checked by a second labeller.
+- The `cluster_positive` split, whose expected answers are Tier 2 clusters,
+  is the one place with code from real repositories (its `mined` source).
+  Its expected answers are the clustering's own assignments, and both of its sources
+  share vocabulary with the cluster cards they are scored against.
 - The sets are **small**. Intervals below are 95% Wilson intervals, and they are wide.
 - The `lexical` split shares vocabulary with the cards it is scored against. A high
   number there shows that keyword lookup works and nothing more.
@@ -24,15 +28,18 @@ hand: change the fixtures or the ranker and regenerate. -->
 | `paraphrase` | 72 | 20 of 20 (at least 3 each) | 8% (0%–36%) | Snippets that state the same invariants in ordinary vocabulary and avoid the cards' trigger words. |
 | `negative` | 40 | n/a | n/a | Code to which none of the canonical invariants applies. |
 | `negative_long` | 20 files, 300 queries | n/a | n/a | Whole source files to which none of the canonical invariants applies, queried in windows of 25, 50, 100 and 200 lines to check that confidence does not depend on how much text is in the query. |
+| `cluster_positive` | 334 `from_labels` + 660 `mined` | n/a (167 of 167 Tier 2 clusters) | `from_labels` 34%, `mined` 19% (means, expected cluster card) | Code whose expected answer is a Tier 2 cluster, from two sources that are reported separately. `mined`: 4 member snippets per cluster drawn from the mined data at run time; real code, but the cluster labels were written from samples of the members, so it shares their vocabulary. `from_labels`: snippets written from each cluster's label and summary alone. |
 
 "Query tokens found in the expected card" is, per fixture, the share of the query's distinct identifier tokens (shared tokenizer, no stemming) that also occur in the text of an expected card. `--per-fixture` prints the value for every fixture.
 
 Where the fixtures come from (`source` in `fixtures.json`):
 
 - `auditor` (24 paraphrase, 4 negative): written by the independent auditor (issue #26) to be hard; visible while the concept lexicon was written.
+- `from_labels` (334 cluster_positive): two snippets per Tier 2 cluster, written for the `cluster_positive` split by a language model that was given the cluster's label, summary and most common languages and asked for ordinary code that makes that check without echoing the description; it saw neither the mined members, the ranker nor the concept lexicon, and no snippet was edited or dropped after it was scored.
 - `generated` (20 negative_long): original code written for the `negative_long` split by a language model that was given a topic and the subject areas to stay away from; it saw neither the cards, the concept lexicon nor the ranker, and the files were scored only after the length normalisation and the threshold were fixed.
 - `independent` (48 paraphrase, 24 negative): written from the card list alone by an author with no access to the ranker or the concept lexicon, and read only after both were frozen.
 - `maintainer` (18 lexical, 12 negative): written by the maintainers, who also wrote the ranker (the original lexical fixtures, and a few negatives used while building the ranker).
+- `mined` (660 cluster_positive): code mined from open-source repositories: the context snippet of a member predicate of the expected cluster, sampled from `data/mined/` on every run and not stored in `fixtures.json`. The clustering put it in that cluster; no labeller confirmed that the label describes it.
 
 ## Methods
 
@@ -111,7 +118,7 @@ What the thresholds cost on positives, and the precision and recall of abstentio
 
 "Positives answered" is the share of positive fixtures on which the tool did not abstain. "Precision of a confident top hit" counts, over the positives of that split plus all negatives, how often a query with a confident hit has an expected invariant at rank 1.
 
-The "0.5 for both tiers" rows are the same rankings with cluster hits held to the canonical threshold. Against them, the Tier 2 threshold removes answers that rested on a cluster alone. It cannot change "answered and correct at rank 1" here: every expected answer is a canonical invariant, and where a cluster was the only confident hit it was also the top hit. What the threshold costs on code that a cluster does describe is not measured by this benchmark (see "Limits").
+The "0.5 for both tiers" rows are the same rankings with cluster hits held to the canonical threshold. Against them, the Tier 2 threshold removes answers that rested on a cluster alone. It cannot change "answered and correct at rank 1" here: every expected answer is a canonical invariant, and where a cluster was the only confident hit it was also the top hit. What the threshold costs on code that a cluster does describe is measured separately, on the `cluster_positive` split below.
 
 Other thresholds, canonical tier (counts of fixtures):
 
@@ -127,7 +134,7 @@ Other thresholds, canonical tier (counts of fixtures):
 
 ## Query length: the `negative_long` split
 
-BM25 evidence is a sum over the query's terms, so a longer query collects more of it whether or not a card applies. The ranker corrects for this (`QUERY_SIZE_REFERENCE` in `invariant_miner/query.py`); this split checks the result. It holds 20 source files (c, go, java, javascript, kotlin, python, ruby, rust, typescript) on subjects no card covers. The first 200 lines of each file are cut into consecutive windows of each length below, so every row covers the same text and only the amount of text per query differs.
+BM25 evidence is a sum over the query's terms, so a longer query collects more of it whether or not a card applies. The ranker corrects for this (`QUERY_SIZE_REFERENCE` in `invariant_miner/query/bm25.py`); this split checks the result. It holds 20 source files (c, go, java, javascript, kotlin, python, ruby, rust, typescript) on subjects no card covers. The first 200 lines of each file are cut into consecutive windows of each length below, so every row covers the same text and only the amount of text per query differs.
 
 Confident hits on unrelated code at 0.5 for canonical hits and 0.59 for Tier 2 hits, by query length (count, rate, 95% CI):
 
@@ -140,6 +147,59 @@ Confident hits on unrelated code at 0.5 for canonical hits and 0.59 for Tier 2 h
 | 200 | 20 | 217 | 1 of 20 (0.050, 0.01–0.24) | 1 of 20 (0.050, 0.01–0.24) | 2 of 20 (0.100, 0.03–0.30) | 20 of 20 (1.000, 0.84–1.00) |
 
 The last two columns are what the ranker did before two corrections, kept to show each defect and that this split detects it. The last applies the canonical threshold to the raw `bm25_score` of the same top hit, without length normalisation. The one before it holds cluster hits to the canonical threshold instead of their own. Both thresholds were calibrated on the `negative` split only, so the two columns of current results are a check of those thresholds on longer queries, not a fit to them.
+
+## Tier 2 clusters as expected answers: the `cluster_positive` split
+
+Every other positive fixture expects a canonical invariant, so the tables above cannot show what the Tier 2 threshold costs on code that a cluster does describe. The queries of this split expect a cluster. They are scored on the default query path only, since the canonical tier cannot return a cluster, and come from two sources that are not pooled:
+
+- `mined`: code mined from open-source repositories: the context snippet of a member predicate of the expected cluster, sampled from `data/mined/` on every run and not stored in `fixtures.json`. The clustering put it in that cluster; no labeller confirmed that the label describes it. 4 snippets per cluster, chosen by a fixed hash of the predicate ids; clusters whose members carry no source text contribute none. The expected answer is the cluster the snippet's predicate belongs to.
+- `from_labels`: two snippets per Tier 2 cluster, written for the `cluster_positive` split by a language model that was given the cluster's label, summary and most common languages and asked for ordinary code that makes that check without echoing the description; it saw neither the mined members, the ranker nor the concept lexicon, and no snippet was edited or dropped after it was scored. The expected answer is the cluster the snippet was written for.
+
+| Source | Queries | Clusters covered | Query tokens found in the expected card (mean) | Expected cluster at rank 1 (95% CI) | In the top 3 | In the top 5 | Expected cluster confident (95% CI) | ... with 0.5 for both tiers | Any confident hit | ... with 0.5 for both tiers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `from_labels` | 334 | 167 of 167 | 34% | 0.509 (0.46–0.56) | 0.665 | 0.710 | 0.216 (0.17–0.26) | 0.383 (0.33–0.44) | 0.278 | 0.479 |
+| `mined` | 660 | 165 of 167 | 19% | 0.333 (0.30–0.37) | 0.462 | 0.533 | 0.158 (0.13–0.19) | 0.295 (0.26–0.33) | 0.306 | 0.511 |
+
+"Expected cluster confident" is the share of queries on which the expected cluster is listed and flagged `confident`: the tool gives the right Tier 2 answer and says so. "Any confident hit" is the share on which the tool does not abstain; the difference between the two columns is queries whose only confident hits are other items, an overlapping cluster among them. Ranks do not depend on the threshold.
+
+This is the cost of the Tier 2 threshold. Of the queries whose expected cluster is confident with 0.5 for both tiers, 0.59 keeps 72 of 128 (56%) on `from_labels` and 104 of 195 (53%) on `mined`; the rest are still listed, as leads.
+
+### The `negative` split checked against the clusters
+
+The `negative` fixtures are code no canonical invariant applies to. Nothing says no Tier 2 cluster applies, and clusters describe checks generic enough to occur in them. Each fixture was therefore compared with every cluster label and summary, by a language model that was not shown any score, and its proposals were reviewed afterwards; the review could remove a proposal or lower its strength, and not add one. The result is recorded per fixture (`fair_clusters` in `fixtures.json`) at two strengths. `clear`: the fixture rejects on a condition (raises, throws, returns an error, a `require`, a SQL `CHECK`) and the cluster's label is true of that condition. `partial`: it tests the condition without rejecting on it, or the label fits only loosely. 11 of the 40 fixtures have at least one clear cluster, 19 a clear or partial one.
+
+Negatives with a confident hit on the default path, counted three ways (count, rate, 95% CI). The first row is the with-clusters column of the tables above; in the other two a confident hit on a cluster recorded as fair for that fixture is not counted, while any other confident hit still is:
+
+| Counted as a false positive | 0.5 canonical, 0.59 Tier 2 (in use) | 0.5 for both tiers |
+| --- | ---: | ---: |
+| every confident hit | 2 of 40 (0.050, 0.01–0.17) | 5 of 40 (0.125, 0.05–0.26) |
+| a confident hit other than a `clear` fair cluster | 2 of 40 (0.050, 0.01–0.17) | 4 of 40 (0.100, 0.04–0.23) |
+| a confident hit other than a `clear` or `partial` fair cluster | 2 of 40 (0.050, 0.01–0.17) | 4 of 40 (0.100, 0.04–0.23) |
+
+The rule that produced the Tier 2 threshold counts every confident hit, and gives 0.59 (2 of 40 in sample, 2 leaving one out) on this run. The same rule with `clear` fair matches not counted gives 0.53 (2 of 40 in sample, 2 leaving one out), and with `clear` and `partial` ones not counted 0.53 (2 of 40 in sample, 2 leaving one out). The value compiled into `invariant_miner.query.CLUSTER_CONFIDENCE_THRESHOLD` is 0.59. A `clear` fair cluster is itself confident on 0 of the 40 negatives at that value, and on 1 with 0.5 for both tiers.
+
+Other Tier 2 thresholds, with the canonical threshold at 0.5 throughout (counts, with rates in brackets). The two negative splits are what a threshold lets through, the `cluster_positive` columns what it keeps:
+
+| Tier 2 threshold | `negative`: confident, every hit counted | `negative`: confident, `clear` fair matches not counted | `negative_long`: confident windows | ... highest rate at one length | `from_labels`: expected cluster confident | `mined`: expected cluster confident |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.50 | 5 (0.125) | 4 (0.100) | 26 (0.087) | 0.100 | 128 (0.383) | 195 (0.295) |
+| 0.51 | 4 (0.100) | 3 (0.075) | 23 (0.077) | 0.100 | 123 (0.368) | 189 (0.286) |
+| 0.52 | 4 (0.100) | 3 (0.075) | 19 (0.063) | 0.100 | 113 (0.338) | 178 (0.270) |
+| 0.53 (rule, fair matches not counted) | 3 (0.075) | 2 (0.050) | 15 (0.050) | 0.050 | 106 (0.317) | 166 (0.252) |
+| 0.54 | 3 (0.075) | 2 (0.050) | 15 (0.050) | 0.050 | 104 (0.311) | 153 (0.232) |
+| 0.55 | 3 (0.075) | 2 (0.050) | 13 (0.043) | 0.050 | 99 (0.296) | 139 (0.211) |
+| 0.56 | 3 (0.075) | 2 (0.050) | 11 (0.037) | 0.050 | 92 (0.275) | 134 (0.203) |
+| 0.57 | 3 (0.075) | 2 (0.050) | 10 (0.033) | 0.050 | 85 (0.254) | 121 (0.183) |
+| 0.58 | 3 (0.075) | 2 (0.050) | 10 (0.033) | 0.050 | 75 (0.225) | 113 (0.171) |
+| 0.59 (in use; rule) | 2 (0.050) | 2 (0.050) | 8 (0.027) | 0.050 | 72 (0.216) | 104 (0.158) |
+| 0.60 | 2 (0.050) | 2 (0.050) | 7 (0.023) | 0.050 | 64 (0.192) | 93 (0.141) |
+| 0.61 | 2 (0.050) | 2 (0.050) | 7 (0.023) | 0.050 | 54 (0.162) | 82 (0.124) |
+| 0.62 | 1 (0.025) | 1 (0.025) | 7 (0.023) | 0.050 | 52 (0.156) | 74 (0.112) |
+| 0.63 | 1 (0.025) | 1 (0.025) | 7 (0.023) | 0.050 | 47 (0.141) | 70 (0.106) |
+| 0.64 | 1 (0.025) | 1 (0.025) | 7 (0.023) | 0.050 | 37 (0.111) | 59 (0.089) |
+| 0.65 | 1 (0.025) | 1 (0.025) | 7 (0.023) | 0.050 | 34 (0.102) | 54 (0.082) |
+
+"Rule" marks the value the 5% rule gives on the `negative` split with every confident hit counted, and with `clear` fair matches not counted. The `negative_long` columns are not used by the rule; they show whether a value chosen on the short negatives holds on longer queries, where fair matches are not labelled and every confident hit counts. The tests require at most 5% of all windows and at most 10% at any one length.
 
 ## Limits of this benchmark
 
@@ -155,13 +215,26 @@ The last two columns are what the ranker did before two corrections, kept to sho
   fixtures were not, but their author had read the cards, and the confidence
   threshold was later re-chosen with the `independent` negatives included.
 - Rows that include Tier 2 clusters depend on the mined data and its cluster labels.
-- No fixture is labelled with a Tier 2 cluster. The with-clusters rows show how often
-  clusters displace or add to canonical answers, not how often a cluster is the right
-  answer, so they cannot show how many correct cluster matches the stricter Tier 2
-  threshold turns into leads. Nor are the negatives checked against the clusters:
-  a cluster can describe a check generic enough (a string is not blank, a split has
-  the expected number of parts) to be a fair description of a negative, and such a
-  hit is counted here as a false positive all the same.
+- The `cluster_positive` split has no source that is independent of the cluster
+  cards' vocabulary. The `mined` queries are members of the clusters whose
+  labels were written from samples of those members. The
+  `from_labels` queries were written from the labels, and although their author
+  was told not to echo them, they share more tokens with the expected card than the
+  mined ones do: a label names the check by the words code uses for it. Read both as
+  the `lexical` split is read, not as the `paraphrase` split; on code that words the
+  same check differently the expected cluster will be found and called confident less
+  often than either source shows.
+- An expected answer in the `mined` source is a cluster membership produced
+  by the clustering. Nobody checked that the cluster's label is true of that member,
+  and a label only has to be true of most of the sample it was written from.
+- Many Tier 2 clusters overlap (several are about non-empty collections, others about
+  length limits). Only the cluster a query was drawn from or written for counts as
+  expected, so a hit on an equally fitting neighbour is scored as a miss.
+- The clusters that fairly describe a short negative (`fair_clusters`) were judged in
+  one labelling pass and one review, both by language models. That judgement decides
+  the "fair matches not counted" figures, on a set small enough for one fixture to
+  move the rule. The long negatives are not checked against the clusters, so every
+  confident cluster hit on them still counts as a false positive.
 - No pretrained embedding model has been evaluated.
 
 ## Reproduce

@@ -1,5 +1,6 @@
 """Tests for the retrieval benchmark harness, its fixtures and the generated RESULTS.md."""
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -7,16 +8,28 @@ from pathlib import Path
 import pytest
 from benchmarks.eval_recall import (
     CALIBRATION_MAX_FPR,
+    CLUSTER_POSITIVE_SPLIT,
+    CLUSTER_SWEEP_THRESHOLDS,
+    EXCLUDING_FAIR,
+    EXCLUDING_FAIR_OR_PARTIAL,
+    FAIR_STRENGTHS,
+    LABEL_SOURCE,
     LONG_NEGATIVE_LENGTHS,
     LONG_NEGATIVE_SPLIT,
     METHODS,
+    MINED_PER_CLUSTER,
+    MINED_SOURCE,
     SINGLE_THRESHOLD,
     WITH_CLUSTERS,
+    StaleClusterReferenceError,
+    _mined_cluster_tasks,
+    _resolve_cluster_refs,
     evaluate,
     render_results_markdown,
 )
 
 from invariant_miner.query import CLUSTER_CONFIDENCE_THRESHOLD, CONFIDENCE_THRESHOLD
+from invariant_miner.snapshots import rebuild_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "benchmarks" / "fixtures.json"
@@ -43,9 +56,11 @@ def test_fixture_file_has_the_splits_with_enough_coverage(fixtures) -> None:
     ids = [fx["id"] for fx in fixtures]
     assert len(ids) == len(set(ids))
     by_split: dict[str, list[dict]] = {}
+    splits = {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT, CLUSTER_POSITIVE_SPLIT}
+    sources = {"maintainer", "auditor", "independent", "generated", LABEL_SOURCE}
     for fx in fixtures:
-        assert fx["split"] in {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT}, fx["id"]
-        assert fx["source"] in {"maintainer", "auditor", "independent", "generated"}, fx["id"]
+        assert fx["split"] in splits, fx["id"]
+        assert fx["source"] in sources, fx["id"]
         assert fx["code"].strip()
         by_split.setdefault(fx["split"], []).append(fx)
 
@@ -82,10 +97,43 @@ def test_fixture_file_has_the_splits_with_enough_coverage(fixtures) -> None:
         assert fx["source"] == "generated", fx["id"]
         assert len(fx["code"].splitlines()) >= max(LONG_NEGATIVE_LENGTHS), fx["id"]
 
+    # The stored cluster positives name their cluster by id and by label; the mined ones
+    # are sampled at run time and must not be copied into the file.
+    cluster_positives = by_split[CLUSTER_POSITIVE_SPLIT]
+    assert len(cluster_positives) >= 300
+    assert len({fx["code"] for fx in cluster_positives}) == len(cluster_positives)
+    for fx in cluster_positives:
+        assert fx["source"] == LABEL_SOURCE, fx["id"]
+        assert fx["expected_invariants"] == [], fx["id"]
+        assert fx["expected_clusters"], fx["id"]
+        for ref in fx["expected_clusters"]:
+            assert ref["id"].startswith("cluster:") and ref["label"].strip(), fx["id"]
+    assert not any(fx["source"] == MINED_SOURCE for fx in fixtures)
+
+    # Clusters that fairly describe a fixture are recorded on negatives only, each with
+    # how strong the match is and the reason.
+    for fx in fixtures:
+        if fx["split"] != "negative":
+            assert "fair_clusters" not in fx, fx["id"]
+        for ref in fx.get("fair_clusters", []):
+            assert ref["id"].startswith("cluster:") and ref["label"].strip(), fx["id"]
+            assert ref["strength"] in FAIR_STRENGTHS, fx["id"]
+            assert ref["why"].strip(), fx["id"]
+    assert any(fx.get("fair_clusters") for fx in by_split["negative"])
+
 
 def test_report_structure(report) -> None:
-    assert set(report["splits"]) == {"lexical", "paraphrase", "negative", LONG_NEGATIVE_SPLIT}
+    assert set(report["splits"]) == {
+        "lexical",
+        "paraphrase",
+        "negative",
+        LONG_NEGATIVE_SPLIT,
+        CLUSTER_POSITIVE_SPLIT,
+    }
     assert report["num_tasks"] == sum(s["num_tasks"] for s in report["splits"].values())
+    # Stored fixtures are counted apart from what is scored: the mined cluster positives
+    # are sampled at run time, and each long negative is one file queried many times.
+    assert report["num_fixtures"] == len(json.loads(FIXTURES.read_text(encoding="utf-8")))
     assert report["confidence_threshold"] == CONFIDENCE_THRESHOLD
     assert report["cluster_confidence_threshold"] == CLUSTER_CONFIDENCE_THRESHOLD
     for split in ("lexical", "paraphrase"):
@@ -274,6 +322,282 @@ def test_tier2_threshold_changes_confidence_only_and_its_cost_is_reported(report
     assert paraphrase["answered"] >= 0.45  # [0.556]
 
 
+def test_cluster_positive_split_structure(report, fixtures) -> None:
+    """Both sources are reported, separately, with ranks and confidence of the expected cluster."""
+    split = report["splits"][CLUSTER_POSITIVE_SPLIT]
+    clusters = report["corpus"]["unmapped_clusters"]
+    assert set(split["by_source"]) == {MINED_SOURCE, LABEL_SOURCE}
+    assert split["num_tasks"] == sum(s["num_tasks"] for s in split["by_source"].values())
+    assert split["mined_per_cluster"] == MINED_PER_CLUSTER
+    # Every stored reference still points at a cluster of the committed mined data.
+    assert split["references_followed_by_label"] == 0
+
+    mined, written = split["by_source"][MINED_SOURCE], split["by_source"][LABEL_SOURCE]
+    stored = [fx for fx in fixtures if fx["split"] == CLUSTER_POSITIVE_SPLIT]
+    assert written["num_tasks"] == len(stored)
+    assert written["clusters_covered"] >= 0.9 * clusters
+    # At most `MINED_PER_CLUSTER` per cluster; a few clusters have no source text to draw.
+    assert 0.9 * clusters <= mined["clusters_covered"] <= clusters
+    assert 3 * mined["clusters_covered"] <= mined["num_tasks"] <= MINED_PER_CLUSTER * clusters
+
+    for entry in (mined, written):
+        assert 0.0 <= entry["recall@1"] <= entry["recall@3"] <= entry["recall@5"] <= 1.0
+        lo, hi = entry["recall@1_ci95"]
+        assert lo <= entry["recall@1"] <= hi
+        lo, hi = entry["expected_confident_ci95"]
+        assert lo <= entry["expected_confident"] <= hi
+        single = entry[SINGLE_THRESHOLD]
+        # The expected cluster can be confident only where something is, and a stricter
+        # Tier 2 threshold can only remove confident answers.
+        assert entry["expected_confident"] <= entry["answered"] <= single["answered"]
+        assert entry["expected_confident"] <= single["expected_confident"] <= single["answered"]
+
+    rows = [fx for fx in report["fixtures"] if fx["split"] == CLUSTER_POSITIVE_SPLIT]
+    assert len(rows) == split["num_tasks"]
+    assert len({fx["id"] for fx in rows}) == len(rows)
+    for fx in rows:
+        assert "code" not in fx
+        assert fx["expected"] and all(cid.startswith("cluster:") for cid in fx["expected"])
+        assert fx["id"].startswith(f"{MINED_SOURCE}:") == (fx["source"] == MINED_SOURCE)
+        # Scores are reported to four decimals, so one that rounds up to the threshold
+        # is not confident; the flag is the ranker's decision.
+        if fx["expected_confident"]:
+            assert fx["expected_score"] >= CLUSTER_CONFIDENCE_THRESHOLD
+        elif fx["expected_score"] > CLUSTER_CONFIDENCE_THRESHOLD:
+            pytest.fail(f"{fx['id']}: expected cluster above the threshold but not confident")
+        assert fx["expected_score"] <= fx["tier_best"]["empirical_cluster"]
+        if fx["expected_confident"]:
+            assert fx["answered"][WITH_CLUSTERS]
+
+
+def test_cluster_positive_regression_floors(report) -> None:
+    """Regression floors for the expected cluster, not targets (measured values in brackets).
+
+    The floors on `expected_confident` are what keeps the Tier 2 threshold honest: it must
+    not buy its false-positive rate by turning correct cluster answers into leads. Neither
+    source is independent of the cards' vocabulary, which the last assertions pin down so
+    that RESULTS.md cannot go on saying so unnoticed.
+    """
+    by_source = report["splits"][CLUSTER_POSITIVE_SPLIT]["by_source"]
+    mined, written = by_source[MINED_SOURCE], by_source[LABEL_SOURCE]
+    assert mined["recall@1"] >= 0.28  # [0.333]
+    assert mined["recall@3"] >= 0.40  # [0.462]
+    assert mined["expected_confident"] >= 0.12  # [0.158]
+    assert written["recall@1"] >= 0.44  # [0.509]
+    assert written["recall@3"] >= 0.59  # [0.665]
+    assert written["expected_confident"] >= 0.17  # [0.216]
+
+    # The threshold has a real cost on both sources, and the report shows it.
+    for entry in (mined, written):
+        assert entry[SINGLE_THRESHOLD]["expected_confident"] > entry["expected_confident"]
+
+    paraphrase = report["splits"]["paraphrase"]["token_share"]["mean"]
+    assert mined["token_share_mean"] > paraphrase
+    assert written["token_share_mean"] > mined["token_share_mean"]
+
+
+def test_cluster_threshold_sweep_matches_the_measured_rows(report) -> None:
+    sweep = report["cluster_threshold_sweep"]
+    by_threshold = {row["threshold"]: row for row in sweep}
+    assert set(CLUSTER_SWEEP_THRESHOLDS) <= set(by_threshold)
+    assert min(by_threshold) == 0.5 and max(by_threshold) == 0.65
+    assert CLUSTER_CONFIDENCE_THRESHOLD in by_threshold
+
+    negative = report["splits"]["negative"]
+    long_neg = report["splits"][LONG_NEGATIVE_SPLIT]
+    by_source = report["splits"][CLUSTER_POSITIVE_SPLIT]["by_source"]
+    canonical = negative["methods"]["hybrid"]["false_positives"]
+
+    def counts(row: dict) -> list[int]:
+        return [
+            row["negative"]["false_positives"],
+            row["negative"][EXCLUDING_FAIR],
+            row["negative"][EXCLUDING_FAIR_OR_PARTIAL],
+            row[LONG_NEGATIVE_SPLIT]["false_positives"],
+            *row[LONG_NEGATIVE_SPLIT]["by_length"].values(),
+            *(
+                cell[key]
+                for cell in row[CLUSTER_POSITIVE_SPLIT].values()
+                for key in ("expected_confident", "answered")
+            ),
+        ]
+
+    # A higher threshold never calls more queries confident, on any split.
+    ordered = [counts(by_threshold[t]) for t in sorted(by_threshold)]
+    for lower, higher in itertools.pairwise(ordered):
+        assert all(a >= b for a, b in zip(lower, higher, strict=True)), (lower, higher)
+
+    for row in sweep:
+        neg = row["negative"]
+        # Leaving fair matches out can only remove false positives, never canonical ones.
+        assert canonical <= neg[EXCLUDING_FAIR_OR_PARTIAL] <= neg[EXCLUDING_FAIR]
+        assert neg[EXCLUDING_FAIR] <= neg["false_positives"] <= neg["num_tasks"]
+        long_row = row[LONG_NEGATIVE_SPLIT]
+        assert sum(long_row["by_length"].values()) == long_row["false_positives"]
+        assert set(row[CLUSTER_POSITIVE_SPLIT]) == set(by_source)
+
+    def long_total(key: str) -> int:
+        return sum(
+            (entry[key] if key == SINGLE_THRESHOLD else entry["methods"][key])["false_positives"]
+            for entry in long_neg["by_length"].values()
+        )
+
+    # The row at the canonical threshold is the "one threshold for both tiers" view ...
+    single = by_threshold[CONFIDENCE_THRESHOLD]
+    assert single["negative"]["false_positives"] == negative[SINGLE_THRESHOLD]["false_positives"]
+    assert single[LONG_NEGATIVE_SPLIT]["false_positives"] == long_total(SINGLE_THRESHOLD)
+    # ... and the row at the compiled Tier 2 threshold is what the ranker's flags say.
+    in_use = by_threshold[CLUSTER_CONFIDENCE_THRESHOLD]
+    with_clusters = negative["methods"][WITH_CLUSTERS]["false_positives"]
+    assert in_use["negative"]["false_positives"] == with_clusters
+    fair = negative["fair_clusters"]
+    assert in_use["negative"][EXCLUDING_FAIR] == fair[EXCLUDING_FAIR]["false_positives"]
+    assert (
+        in_use["negative"][EXCLUDING_FAIR_OR_PARTIAL]
+        == fair[EXCLUDING_FAIR_OR_PARTIAL]["false_positives"]
+    )
+    assert in_use[LONG_NEGATIVE_SPLIT]["false_positives"] == long_total(WITH_CLUSTERS)
+    for source, entry in by_source.items():
+        n = entry["num_tasks"]
+        for row, view in ((in_use, entry), (single, entry[SINGLE_THRESHOLD])):
+            cell = row[CLUSTER_POSITIVE_SPLIT][source]
+            assert cell["num_tasks"] == n
+            assert round(cell["expected_confident"] / n, 4) == view["expected_confident"]
+            assert round(cell["answered"] / n, 4) == view["answered"]
+
+
+def test_negatives_are_checked_against_the_clusters_without_changing_other_columns(
+    report, fixtures
+) -> None:
+    """Fair cluster matches are an extra view; the existing false-positive columns keep counting all."""
+    negative = report["splits"]["negative"]
+    fair = negative["fair_clusters"]
+    stored = [fx for fx in fixtures if fx["split"] == "negative"]
+    with_clear = sum(
+        1 for fx in stored if any(r["strength"] == "clear" for r in fx.get("fair_clusters", []))
+    )
+    assert fair[EXCLUDING_FAIR]["fixtures_with_fair_cluster"] == with_clear >= 1
+    assert fair[EXCLUDING_FAIR_OR_PARTIAL]["fixtures_with_fair_cluster"] == sum(
+        1 for fx in stored if fx.get("fair_clusters")
+    )
+
+    canonical = negative["methods"]["hybrid"]["false_positives"]
+    for view, every_hit in (
+        (fair, negative["methods"][WITH_CLUSTERS]["false_positives"]),
+        (fair[SINGLE_THRESHOLD], negative[SINGLE_THRESHOLD]["false_positives"]),
+    ):
+        clear, loose = view[EXCLUDING_FAIR], view[EXCLUDING_FAIR_OR_PARTIAL]
+        assert clear["num_tasks"] == loose["num_tasks"] == negative["num_tasks"]
+        assert canonical <= loose["false_positives"] <= clear["false_positives"] <= every_hit
+    assert fair[EXCLUDING_FAIR]["fair_cluster_confident"] <= with_clear
+
+    # Per fixture, the report says which clusters were taken as fair.
+    rows = {fx["id"]: fx for fx in report["fixtures"] if fx["split"] == "negative"}
+    for fx in stored:
+        listed = rows[fx["id"]]["fair_clusters"]
+        assert set(listed) == set(FAIR_STRENGTHS)
+        assert sorted(cid for ids in listed.values() for cid in ids) == sorted(
+            r["id"] for r in fx.get("fair_clusters", [])
+        )
+
+    # The rule with fair matches left out can only ask for a lower Tier 2 threshold, never
+    # one below the canonical threshold.
+    calibration = report["calibration"]["clusters"]
+    for key in (EXCLUDING_FAIR, EXCLUDING_FAIR_OR_PARTIAL):
+        adjusted = calibration[key]["suggested_threshold"]
+        assert adjusted is not None
+        assert CONFIDENCE_THRESHOLD <= adjusted <= calibration["suggested_threshold"]
+        allowed = CALIBRATION_MAX_FPR * calibration["negatives"]
+        assert calibration[key]["in_sample_false_positives"] <= allowed
+
+
+def test_mined_cluster_sample_is_deterministic_and_bounded() -> None:
+    conn = rebuild_db(":memory:", data_dir=REPO_ROOT / "data")
+    try:
+        first, second = _mined_cluster_tasks(conn), _mined_cluster_tasks(conn)
+        unmapped = {
+            row[0]
+            for row in conn.execute("SELECT cluster_id FROM v_agent_unmapped_clusters").fetchall()
+        }
+    finally:
+        conn.close()
+    assert first == second
+    assert len({task["id"] for task in first}) == len(first)
+    assert len({task["code"] for task in first}) == len(first)
+    per_cluster: dict[str, int] = {}
+    for task in first:
+        assert task["source"] == MINED_SOURCE and task["code"].strip()
+        assert task["expected_clusters"] and set(task["expected_clusters"]) <= unmapped
+        for cid in task["expected_clusters"]:
+            per_cluster[cid] = per_cluster.get(cid, 0) + 1
+    # A snippet shared by members of two clusters counts for both, hence the slack of one.
+    assert max(per_cluster.values()) <= MINED_PER_CLUSTER + 1
+
+
+def test_cluster_references_follow_a_label_or_fail_with_a_clear_message(tmp_path: Path) -> None:
+    labels = {"cluster:aaa": "Collection must be non-empty", "cluster:bbb": "Value is positive"}
+    by_label = {label: [cid] for cid, label in labels.items()}
+
+    def resolve(ref: dict) -> tuple[list[dict], list[str], list[str]]:
+        problems: list[str] = []
+        relocated: list[str] = []
+        task = {"id": "fx-1", "expected_clusters": [ref]}
+        refs = _resolve_cluster_refs(
+            task, "expected_clusters", labels, by_label, problems, relocated
+        )
+        return refs, problems, relocated
+
+    # An id that exists is used as it is, whatever label was recorded with it.
+    refs, problems, relocated = resolve({"id": "cluster:aaa", "label": "an older label"})
+    assert [r["id"] for r in refs] == ["cluster:aaa"] and not problems and not relocated
+    # After re-mining the id is gone: the reference follows the label when it is unambiguous.
+    refs, problems, relocated = resolve({"id": "cluster:old", "label": "Value is positive"})
+    assert [r["id"] for r in refs] == ["cluster:bbb"] and not problems
+    assert relocated == ["fx-1 expected_clusters: cluster:old -> cluster:bbb"]
+    # Neither id nor label is known: reported, never silently dropped.
+    refs, problems, relocated = resolve({"id": "cluster:old", "label": "No such check"})
+    assert not refs and not relocated
+    assert problems == ['fx-1 expected_clusters: cluster:old ("No such check")']
+    refs, problems, _ = resolve({"id": "cluster:aaa"})
+    assert not refs and "string `id` and `label`" in problems[0]
+
+    # End to end: the benchmark refuses to run and says what to do.
+    stale = [
+        {
+            "id": "clu-stale-1",
+            "split": CLUSTER_POSITIVE_SPLIT,
+            "source": LABEL_SOURCE,
+            "code": "if len(rows) == 0 { return nil, ErrNoResults }",
+            "expected_invariants": [],
+            "expected_clusters": [{"id": "cluster:000000000000", "label": "A label nobody wrote"}],
+        },
+        {
+            "id": "neg-stale-1",
+            "split": "negative",
+            "source": "maintainer",
+            "code": "def celsius_to_fahrenheit(c): return c * 9 / 5 + 32",
+            "expected_invariants": [],
+            "fair_clusters": [
+                {
+                    "id": "cluster:111111111111",
+                    "label": "Another one",
+                    "strength": "clear",
+                    "why": "x",
+                }
+            ],
+        },
+    ]
+    path = tmp_path / "fixtures.json"
+    path.write_text(json.dumps(stale), encoding="utf-8")
+    with pytest.raises(StaleClusterReferenceError) as excinfo:
+        evaluate(data_dir=REPO_ROOT / "data", fixtures_path=path)
+    message = str(excinfo.value)
+    assert message.startswith("2 Tier 2 cluster reference(s)")
+    assert 'clu-stale-1 expected_clusters: cluster:000000000000 ("A label nobody wrote")' in message
+    assert "neg-stale-1 fair_clusters: cluster:111111111111" in message
+    assert "data/mined/ is regenerated" in message and "dump-clusters" in message
+
+
 def test_long_negative_windows_are_reported_per_fixture(report) -> None:
     rows = [fx for fx in report["fixtures"] if fx["split"] == LONG_NEGATIVE_SPLIT]
     assert len(rows) == report["splits"][LONG_NEGATIVE_SPLIT]["num_tasks"]
@@ -320,7 +644,11 @@ def test_results_md_is_generated_and_states_its_limits(report) -> None:
     assert "There is no long positive split" in flat
     assert "CLUSTER_CONFIDENCE_THRESHOLD" in text
     assert f"{CONFIDENCE_THRESHOLD} for both tiers" in flat
-    assert "No fixture is labelled with a Tier 2 cluster" in flat
+    # The cluster-labelled split, what it cannot show, and the negatives' fair matches.
+    assert f"`{CLUSTER_POSITIVE_SPLIT}` split" in text
+    assert "no source that is independent of the cluster cards' vocabulary" in flat
+    assert "fair matches not counted" in flat
+    assert "The long negatives are not checked against the clusters" in flat
 
     # The committed file must be the renderer's output. Numbers move with the data, so the
     # comparison masks them; `eval_recall.py --check-results` does the exact comparison.

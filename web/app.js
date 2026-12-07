@@ -135,7 +135,7 @@
       `${fmtInt(s.lean_bindings_verified_in_ci)} marked verified in CI · ${fmtInt(lean.sorry_count)} uses of sorry in ${fmtInt(lean.source_files)} Lean files`
     );
     const bench = data.benchmark;
-    setText("kpi-fixtures", bench ? fmtInt(bench.num_tasks) : "n/a");
+    setText("kpi-fixtures", bench ? fmtInt(bench.num_fixtures ?? bench.num_tasks) : "n/a");
     const longSplit = bench && bench.splits && bench.splits.negative_long;
     if (longSplit && typeof longSplit.windows === "number") {
       setText(

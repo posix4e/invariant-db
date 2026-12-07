@@ -101,7 +101,15 @@ def test_build_site_generates_complete_bundle_and_data_json(built) -> None:
 def test_benchmark_is_reported_per_split_without_a_headline(built) -> None:
     _, _, payload = built
     bench = payload["benchmark"]
-    assert set(bench["splits"]) == {"lexical", "paraphrase", "negative", "negative_long"}
+    assert set(bench["splits"]) == {
+        "lexical",
+        "paraphrase",
+        "negative",
+        "negative_long",
+        "cluster_positive",
+    }
+    # The page's fixture count is what fixtures.json holds, not the queries sampled at run time.
+    assert bench["num_fixtures"] < bench["num_tasks"]
     assert "full_hybrid" not in json.dumps(bench)
     assert "fixtures" not in bench  # per-fixture rows stay out of the page payload
     for split in ("lexical", "paraphrase"):
