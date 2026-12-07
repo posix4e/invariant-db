@@ -46,6 +46,7 @@ def test_run_git_sets_noninteractive_and_lfs_skip_env(tmp_path: Path) -> None:
 
 def test_create_embedding_provider_and_fastembed_dedupe() -> None:
     """`create_embedding_provider` returns LSA by default and FastEmbed dedupes identical cards."""
+    assert DEFAULT_FASTEMBED_MODEL == "sentence-transformers/all-MiniLM-L6-v2"
     lsa = create_embedding_provider("lsa", n_components=16)
     assert isinstance(lsa, LocalLSAEmbeddingProvider)
     with pytest.raises(ValueError, match="Unsupported embedding backend"):
@@ -413,5 +414,54 @@ def test_parallel_and_staged_harvest_from_local_clones(tmp_path: Path) -> None:
             min_similarity=0.1,
         )
         assert r_cluster["clusters"] >= 1
+    finally:
+        conn.close()
+
+
+def test_staged_cluster_resolves_leiden_and_hdbscan_defaults(tmp_path: Path) -> None:
+    """`harvest_from_manifest(..., stage='cluster')` resolves algorithm-specific defaults."""
+    data_dir = tmp_path / "data"
+    (data_dir / "canonical").mkdir(parents=True)
+    for fname in ("canonical_invariants.jsonl", "lean_bindings.jsonl"):
+        (data_dir / "canonical" / fname).write_text("", encoding="utf-8")
+
+    conn = init_db(":memory:")
+    try:
+        with (
+            patch("invariant_miner.harvest.cluster_predicates", return_value={"clusters": 0}) as m,
+            patch("invariant_miner.harvest.export_snapshots"),
+        ):
+            harvest_from_manifest(
+                conn, data_dir=data_dir, stage="cluster", cluster_algorithm="leiden"
+            )
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (5, 2, 3)
+
+            harvest_from_manifest(
+                conn,
+                data_dir=data_dir,
+                stage="cluster",
+                cluster_algorithm="leiden",
+                min_cluster_size=8,
+                min_repos=3,
+                min_distinct_exprs=4,
+            )
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (8, 3, 4)
+
+            harvest_from_manifest(
+                conn, data_dir=data_dir, stage="cluster", cluster_algorithm="hdbscan"
+            )
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (12, 1, 1)
     finally:
         conn.close()

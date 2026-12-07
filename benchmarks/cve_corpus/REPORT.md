@@ -10,7 +10,9 @@ the stage 1 counts). The stage 3 and 4 figures from the first version of the met
 removed from `results/` because a review found that method counted the same code more than
 once, used labels that did not match the cards, and drew a conclusion the data does not
 support (section 3). Method 2 is fixed in this directory, and ranker query-length
-normalisation has since landed in `miner/src/invariant_miner/query.py` (PR #37); the
+normalisation has since landed in `miner/src/invariant_miner/query/` (PR #37;
+`QUERY_SIZE_REFERENCE` and `_length_scale` now live in `query/bm25.py` and are applied in
+`query/ranker.py`); the
 full-corpus stage 3 and 4 results have **not** been regenerated yet, because that needs the
 local archive.
 
@@ -122,7 +124,8 @@ alongside:
 | 80 or more (100) | 1.00 | 0.80 |
 
 So the unnormalised ranker answered almost any query of 50 lines or more, whatever it
-contained. PR #37 fixed that calibration defect in `miner/src/invariant_miner/query.py` by
+contained. PR #37 fixed that calibration defect in `miner/src/invariant_miner/query/`
+(`query/bm25.py` and `query/ranker.py`) by
 scaling BM25 evidence by `sqrt(QUERY_SIZE_REFERENCE / size)` for queries larger than
 `QUERY_SIZE_REFERENCE = 8.0` and adding the `negative_long` split to `benchmarks/fixtures.json`
 (where false positives stay at 1.9%–5.0% across 25–200 line windows; see
@@ -180,7 +183,8 @@ Each produced a successful-looking run with wrong numbers.
    then `benchmarks/cve_corpus/abstention.py`) against the length-normalised ranker, and
    replace section 3's first-run table with it.
 2. **Done (PR #37):** query-length normalisation (`QUERY_SIZE_REFERENCE = 8.0`) landed in
-   `miner/src/invariant_miner/query.py` and long negatives (`negative_long`) were added to
+   `miner/src/invariant_miner/query/` (`query/bm25.py`, applied in `query/ranker.py`,
+   re-exported from `invariant_miner.query`) and long negatives (`negative_long`) were added to
    `benchmarks/`. Running stage 3 again on the full archive will now measure retrieval quality
    rather than query size.
 3. Stage 5 is the point of the corpus: mine the guards the fixes added. The archive holds diff

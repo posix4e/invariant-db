@@ -60,6 +60,51 @@ DEFAULT_MAX_FILE_BYTES = 400_000
 DEFAULT_MAX_PREDICATES_PER_REPO = 800
 CLONE_DEPTH = 60
 
+_CLUSTER_DEFAULTS: dict[str, tuple[int, int, int]] = {
+    "hdbscan": (12, 1, 1),
+    "leiden": (5, 2, 3),
+}
+
+
+def _resolve_cluster_params(
+    algorithm: str,
+    *,
+    min_cluster_size: int | None,
+    min_repos: int | None,
+    min_distinct_exprs: int | None,
+) -> tuple[int, int, int]:
+    """Resolve optional clustering thresholds to algorithm-appropriate defaults."""
+    if algorithm not in _CLUSTER_DEFAULTS:
+        raise ValueError(f"Unsupported clustering algorithm: {algorithm!r}")
+    default_size, default_repos, default_exprs = _CLUSTER_DEFAULTS[algorithm]
+    return (
+        default_size if min_cluster_size is None else min_cluster_size,
+        default_repos if min_repos is None else min_repos,
+        default_exprs if min_distinct_exprs is None else min_distinct_exprs,
+    )
+
+
+def _restore_fk_rows(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    bindings: list[tuple[Any, ...]],
+    memberships: list[tuple[Any, ...]],
+    links: list[tuple[Any, ...]],
+) -> None:
+    if bindings:
+        conn.executemany("INSERT INTO lean_bindings VALUES (?, ?, ?, ?, ?, ?, ?)", bindings)
+    if memberships:
+        conn.executemany("INSERT INTO cluster_memberships VALUES (?, ?, ?)", memberships)
+    if links:
+        conn.executemany("INSERT INTO invariant_cluster_links VALUES (?, ?, ?)", links)
+
+
+def _safe_rollback(conn: duckdb.DuckDBPyConnection) -> None:
+    try:
+        conn.execute("ROLLBACK")
+    except duckdb.TransactionException:
+        pass
+
 
 def _git_head_sha(repo_dir: Path) -> str | None:
     out = run_git(repo_dir, "rev-parse", "HEAD", timeout=10)
@@ -291,19 +336,16 @@ def embed_db(
 ) -> dict[str, int]:
     """Compute embeddings for predicates, canonical invariants and cluster centroids.
 
-    Existing clusters, memberships, links and bindings are preserved: the rows that reference
-    the updated tables are set aside and restored, because DuckDB implements UPDATE as
-    DELETE+INSERT and would otherwise reject it. With the default LSA provider, vectors are
-    comparable only within one call of this function; dense frozen providers (`FastEmbedProvider`)
-    keep canonical and new predicate embeddings comparable across runs.
+    All predicate embeddings, canonical embeddings, and cluster centroids are computed before any
+    referencing row is deleted, so provider failures leave the database untouched. Because DuckDB
+    implements `UPDATE` on `FLOAT[]` columns as `DELETE+INSERT` and its ART foreign-key index keeps
+    child keys deleted inside the same transaction visible until commit, referencing rows
+    (`invariant_cluster_links`, `cluster_memberships`, `lean_bindings`) are cleared in a committed
+    transaction before the transactional staging `UPDATE` + restore sequence; if the update fails,
+    it is rolled back and the saved child rows are re-inserted. With the default LSA provider,
+    vectors are comparable only within one call of this function; dense frozen providers
+    (`FastEmbedProvider`) keep canonical and new predicate embeddings comparable across runs.
     """
-    memberships = conn.execute("SELECT * FROM cluster_memberships").fetchall()
-    links = conn.execute("SELECT * FROM invariant_cluster_links").fetchall()
-    bindings = conn.execute("SELECT * FROM lean_bindings").fetchall()
-    conn.execute("DELETE FROM invariant_cluster_links")
-    conn.execute("DELETE FROM cluster_memberships")
-    conn.execute("DELETE FROM lean_bindings")
-
     pred_rows = conn.execute(
         """
         SELECT predicate_id, repo_id, commit_sha, file_path, line_start, line_end,
@@ -313,6 +355,12 @@ def embed_db(
         ORDER BY predicate_id ASC
         """
     ).fetchall()
+    if not pred_rows:
+        return {
+            "embedded_predicates": 0,
+            "embedded_canonicals": 0,
+            "centroids": 0,
+        }
 
     prov: EmbeddingProvider = provider or LocalLSAEmbeddingProvider(n_components=n_components)
     pred_ids: list[str] = []
@@ -335,42 +383,81 @@ def embed_db(
         pred_ids.append(p.predicate_id)
         cards.append(build_predicate_card(p))
 
-    embedded_canonicals = 0
-    centroids = 0
-    if cards:
-        vectors = prov.fit_embed(cards)
-        upsert_predicate_embeddings(conn, pred_ids, prov.model_name, vectors)
+    vectors = prov.fit_embed(cards)
+    if len(vectors) != len(pred_ids):
+        raise ValueError(
+            f"Embedding provider returned {len(vectors)} vectors for {len(pred_ids)} predicates"
+        )
 
-        # Canonical invariants are embedded as queries into the same vector space.
-        canon_rows = conn.execute(
-            """
-            SELECT invariant_id, name, structural_pattern, domains, summary,
-                   when_to_use, common_exceptions, inductive_helpers
-            FROM canonical_invariants
-            ORDER BY invariant_id ASC
-            """
-        ).fetchall()
-        if canon_rows:
-            ci_cards = [
-                build_invariant_card(
-                    name=row[1],
-                    structural_pattern=row[2],
-                    domains=row[3] or [],
-                    summary=row[4],
-                    when_to_use=row[5] or [],
-                    common_exceptions=row[6] or [],
-                    inductive_helpers=row[7] or [],
-                )
-                for row in canon_rows
-            ]
-            if hasattr(prov, "embed_batch"):
-                ci_vecs = prov.embed_batch(ci_cards)
-            else:
-                ci_vecs = [prov.embed_query(card) for card in ci_cards]
-            ci_vals = [
-                (row[0], prov.model_name, vec)
-                for row, vec in zip(canon_rows, ci_vecs, strict=True)
-            ]
+    # Canonical invariants are embedded as queries into the same vector space.
+    canon_rows = conn.execute(
+        """
+        SELECT invariant_id, name, structural_pattern, domains, summary,
+               when_to_use, common_exceptions, inductive_helpers
+        FROM canonical_invariants
+        ORDER BY invariant_id ASC
+        """
+    ).fetchall()
+    ci_vals: list[tuple[str, str, list[float]]] = []
+    if canon_rows:
+        ci_cards = [
+            build_invariant_card(
+                name=row[1],
+                structural_pattern=row[2],
+                domains=row[3] or [],
+                summary=row[4],
+                when_to_use=row[5] or [],
+                common_exceptions=row[6] or [],
+                inductive_helpers=row[7] or [],
+            )
+            for row in canon_rows
+        ]
+        if hasattr(prov, "embed_batch"):
+            ci_vecs = prov.embed_batch(ci_cards)
+        else:
+            ci_vecs = [prov.embed_query(card) for card in ci_cards]
+        ci_vals = [
+            (row[0], prov.model_name, vec)
+            for row, vec in zip(canon_rows, ci_vecs, strict=True)
+        ]
+
+    memberships = conn.execute("SELECT * FROM cluster_memberships").fetchall()
+    links = conn.execute("SELECT * FROM invariant_cluster_links").fetchall()
+    bindings = conn.execute("SELECT * FROM lean_bindings").fetchall()
+
+    # Centroids of clusters that already exist (no-op right before a re-clustering).
+    centroid_rows: list[tuple[str, list[float]]] = []
+    if memberships:
+        index = {pid: i for i, pid in enumerate(pred_ids)}
+        members: dict[str, list[int]] = defaultdict(list)
+        for cluster_id, predicate_id, _conf in memberships:
+            if predicate_id in index:
+                members[cluster_id].append(index[predicate_id])
+        mat = np.asarray(vectors, dtype=np.float32)
+        for cluster_id in sorted(members):
+            centroid = mat[members[cluster_id]].mean(axis=0)
+            norm = float(np.linalg.norm(centroid))
+            if norm > 0:
+                centroid = centroid / norm
+            centroid_rows.append((cluster_id, centroid.astype(np.float32).tolist()))
+
+    has_fk_rows = bool(links or memberships or bindings)
+    if has_fk_rows:
+        # Must commit before parent FLOAT[] UPDATEs (DuckDB FK MVCC limitation).
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            conn.execute("DELETE FROM invariant_cluster_links")
+            conn.execute("DELETE FROM cluster_memberships")
+            conn.execute("DELETE FROM lean_bindings")
+            conn.execute("COMMIT")
+        except BaseException:
+            _safe_rollback(conn)
+            raise
+
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        upsert_predicate_embeddings(conn, pred_ids, prov.model_name, vectors)
+        if ci_vals:
             stage_update(
                 conn,
                 temp_table="_tmp_ci_emb",
@@ -384,28 +471,12 @@ def embed_db(
                     WHERE ci.invariant_id = t.id
                 """,
             )
-            embedded_canonicals = len(ci_vals)
-
-        # Centroids of clusters that already exist (no-op right before a re-clustering).
-        if memberships:
-            index = {pid: i for i, pid in enumerate(pred_ids)}
-            members: dict[str, list[int]] = defaultdict(list)
-            for cluster_id, predicate_id, _conf in memberships:
-                if predicate_id in index:
-                    members[cluster_id].append(index[predicate_id])
-            mat = np.asarray(vectors, dtype=np.float32)
-            rows = []
-            for cluster_id in sorted(members):
-                centroid = mat[members[cluster_id]].mean(axis=0)
-                norm = float(np.linalg.norm(centroid))
-                if norm > 0:
-                    centroid = centroid / norm
-                rows.append((cluster_id, centroid.astype(np.float32).tolist()))
+        if centroid_rows:
             stage_update(
                 conn,
                 temp_table="_tmp_centroid",
                 columns_ddl="id VARCHAR, vec FLOAT[]",
-                rows=rows,
+                rows=centroid_rows,
                 update_sql="""
                     UPDATE invariant_clusters AS ic
                     SET centroid = t.vec
@@ -413,18 +484,25 @@ def embed_db(
                     WHERE ic.cluster_id = t.id
                 """,
             )
-            centroids = len(rows)
+        if has_fk_rows:
+            _restore_fk_rows(conn, bindings=bindings, memberships=memberships, links=links)
+        conn.execute("COMMIT")
+    except BaseException:
+        _safe_rollback(conn)
+        if has_fk_rows:
+            try:
+                conn.execute("BEGIN TRANSACTION")
+                _restore_fk_rows(conn, bindings=bindings, memberships=memberships, links=links)
+                conn.execute("COMMIT")
+            except BaseException:
+                logger.exception("Failed restoring referencing rows after embed_db rollback")
+                _safe_rollback(conn)
+        raise
 
-    if bindings:
-        conn.executemany("INSERT INTO lean_bindings VALUES (?, ?, ?, ?, ?, ?, ?)", bindings)
-    if memberships:
-        conn.executemany("INSERT INTO cluster_memberships VALUES (?, ?, ?)", memberships)
-    if links:
-        conn.executemany("INSERT INTO invariant_cluster_links VALUES (?, ?, ?)", links)
     return {
         "embedded_predicates": len(pred_ids),
-        "embedded_canonicals": embedded_canonicals,
-        "centroids": centroids,
+        "embedded_canonicals": len(ci_vals),
+        "centroids": len(centroid_rows),
     }
 
 
@@ -437,9 +515,9 @@ def embed_and_cluster_db(
     batch_size: int = 64,
     parallel: int | None = None,
     cluster_algorithm: str = "hdbscan",
-    min_cluster_size: int = 12,
-    min_repos: int = 1,
-    min_distinct_exprs: int = 1,
+    min_cluster_size: int | None = None,
+    min_repos: int | None = None,
+    min_distinct_exprs: int | None = None,
     k_neighbors: int = 20,
     min_similarity: float = 0.78,
     resolution: float = 1.5,
@@ -447,10 +525,12 @@ def embed_and_cluster_db(
     auto_link: bool = False,
 ) -> dict[str, Any]:
     """Embed everything, then cluster predicates (HDBSCAN default or ANN+Leiden)."""
-    conn.execute("DELETE FROM invariant_cluster_links")
-    conn.execute("DELETE FROM cluster_memberships")
-    conn.execute("DELETE FROM invariant_clusters")
-
+    eff_min_cluster_size, eff_min_repos, eff_min_distinct_exprs = _resolve_cluster_params(
+        cluster_algorithm,
+        min_cluster_size=min_cluster_size,
+        min_repos=min_repos,
+        min_distinct_exprs=min_distinct_exprs,
+    )
     provider = create_embedding_provider(
         embedding_backend,
         n_components=n_components,
@@ -459,13 +539,17 @@ def embed_and_cluster_db(
         batch_size=batch_size,
         parallel=parallel,
     )
+    conn.execute("DELETE FROM invariant_cluster_links")
+    conn.execute("DELETE FROM cluster_memberships")
+    conn.execute("DELETE FROM invariant_clusters")
+
     embed_stats = embed_db(conn, n_components=n_components, provider=provider)
     cluster_stats = cluster_predicates(
         conn,
         algorithm=cluster_algorithm,
-        min_cluster_size=min_cluster_size,
-        min_repos=min_repos,
-        min_distinct_exprs=min_distinct_exprs,
+        min_cluster_size=eff_min_cluster_size,
+        min_repos=eff_min_repos,
+        min_distinct_exprs=eff_min_distinct_exprs,
         k_neighbors=k_neighbors,
         min_similarity=min_similarity,
         resolution=resolution,
@@ -595,9 +679,9 @@ def harvest_from_manifest(
     batch_size: int = 64,
     parallel: int | None = None,
     cluster_algorithm: str = "hdbscan",
-    min_cluster_size: int = 12,
-    min_repos: int = 1,
-    min_distinct_exprs: int = 1,
+    min_cluster_size: int | None = None,
+    min_repos: int | None = None,
+    min_distinct_exprs: int | None = None,
     k_neighbors: int = 20,
     min_similarity: float = 0.78,
     resolution: float = 1.5,
@@ -728,12 +812,18 @@ def harvest_from_manifest(
         )
         stats = embed_db(conn, n_components=n_components, provider=provider)
     elif stage == "cluster":
-        stats = cluster_predicates(
-            conn,
-            algorithm=cluster_algorithm,
+        eff_min_cluster_size, eff_min_repos, eff_min_distinct_exprs = _resolve_cluster_params(
+            cluster_algorithm,
             min_cluster_size=min_cluster_size,
             min_repos=min_repos,
             min_distinct_exprs=min_distinct_exprs,
+        )
+        stats = cluster_predicates(
+            conn,
+            algorithm=cluster_algorithm,
+            min_cluster_size=eff_min_cluster_size,
+            min_repos=eff_min_repos,
+            min_distinct_exprs=eff_min_distinct_exprs,
             k_neighbors=k_neighbors,
             min_similarity=min_similarity,
             resolution=resolution,
@@ -796,9 +886,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--parallel", type=int, default=None)
     parser.add_argument("--cluster-algorithm", choices=("hdbscan", "leiden"), default="hdbscan")
-    parser.add_argument("--min-cluster-size", type=int, default=12)
-    parser.add_argument("--min-repos", type=int, default=1)
-    parser.add_argument("--min-distinct-exprs", type=int, default=1)
+    parser.add_argument(
+        "--min-cluster-size",
+        type=int,
+        default=None,
+        help="Minimum predicates per cluster (defaults: 12 for hdbscan, 5 for leiden).",
+    )
+    parser.add_argument(
+        "--min-repos",
+        type=int,
+        default=None,
+        help="Minimum distinct repos per non-Noise cluster (defaults: 1 for hdbscan, 2 for leiden).",
+    )
+    parser.add_argument(
+        "--min-distinct-exprs",
+        type=int,
+        default=None,
+        help=(
+            "Minimum distinct normalized expressions per cluster "
+            "(defaults: 1 for hdbscan, 3 for leiden)."
+        ),
+    )
     parser.add_argument("--k-neighbors", type=int, default=20)
     parser.add_argument("--min-similarity", type=float, default=0.78)
     parser.add_argument("--leiden-resolution", type=float, default=1.5)

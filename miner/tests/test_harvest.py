@@ -3,14 +3,25 @@
 import json
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
+import duckdb
+import pytest
+
+from invariant_miner.db import init_db
 from invariant_miner.extractors import is_excluded_path
 from invariant_miner.harvest import (
     _ensure_repo_commit,
     _git_head_sha,
+    _resolve_cluster_params,
     dedupe_predicates,
+    embed_and_cluster_db,
+    embed_db,
     list_source_files,
     stratified_cap,
+)
+from invariant_miner.harvest import (
+    main as harvest_main,
 )
 from invariant_miner.models import MinedPredicate
 from invariant_miner.sampler import (
@@ -169,3 +180,298 @@ def test_ensure_repo_commit_checks_reused_clone_head(tmp_path: Path) -> None:
     assert _ensure_repo_commit(clone, f"file://{origin}", c1, clone_missing=False) is False
     assert _ensure_repo_commit(clone, f"file://{origin}", c1, clone_missing=True) is True
     assert _git_head_sha(clone) == c1
+
+
+def test_resolve_cluster_params_and_cli_defaults(tmp_path: Path) -> None:
+    """Leiden defaults to (5, 2, 3), HDBSCAN to (12, 1, 1), and explicit overrides win."""
+    assert _resolve_cluster_params(
+        "leiden", min_cluster_size=None, min_repos=None, min_distinct_exprs=None
+    ) == (5, 2, 3)
+    assert _resolve_cluster_params(
+        "hdbscan", min_cluster_size=None, min_repos=None, min_distinct_exprs=None
+    ) == (12, 1, 1)
+    assert _resolve_cluster_params(
+        "leiden", min_cluster_size=9, min_repos=1, min_distinct_exprs=4
+    ) == (9, 1, 4)
+    with pytest.raises(ValueError, match="Unsupported clustering algorithm"):
+        _resolve_cluster_params(
+            "unknown", min_cluster_size=None, min_repos=None, min_distinct_exprs=None
+        )
+
+    conn = init_db(":memory:")
+    try:
+        with patch("invariant_miner.harvest.cluster_predicates", return_value={"clusters": 0}) as m:
+            embed_and_cluster_db(conn, cluster_algorithm="leiden")
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (5, 2, 3)
+
+            embed_and_cluster_db(conn, cluster_algorithm="hdbscan")
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (12, 1, 1)
+
+            embed_and_cluster_db(
+                conn,
+                cluster_algorithm="leiden",
+                min_cluster_size=7,
+                min_repos=4,
+                min_distinct_exprs=6,
+            )
+            assert (
+                m.call_args.kwargs["min_cluster_size"],
+                m.call_args.kwargs["min_repos"],
+                m.call_args.kwargs["min_distinct_exprs"],
+            ) == (7, 4, 6)
+    finally:
+        conn.close()
+
+    data_dir = tmp_path / "data"
+    (data_dir / "canonical").mkdir(parents=True)
+    for fname in ("canonical_invariants.jsonl", "lean_bindings.jsonl"):
+        (data_dir / "canonical" / fname).write_text("", encoding="utf-8")
+    db_path = tmp_path / "cli.duckdb"
+    init_db(db_path).close()
+
+    with (
+        patch("invariant_miner.harvest.cluster_predicates", return_value={"clusters": 0}) as m,
+        patch("invariant_miner.harvest.export_snapshots"),
+    ):
+        rc = harvest_main(
+            [
+                "--stage",
+                "cluster",
+                "--db-out",
+                str(db_path),
+                "--data-dir",
+                str(data_dir),
+                "--cluster-algorithm",
+                "leiden",
+            ]
+        )
+        assert rc == 0
+        assert (
+            m.call_args.kwargs["min_cluster_size"],
+            m.call_args.kwargs["min_repos"],
+            m.call_args.kwargs["min_distinct_exprs"],
+        ) == (5, 2, 3)
+
+        rc = harvest_main(
+            [
+                "--stage",
+                "cluster",
+                "--db-out",
+                str(db_path),
+                "--data-dir",
+                str(data_dir),
+                "--cluster-algorithm",
+                "leiden",
+                "--min-cluster-size",
+                "9",
+                "--min-repos",
+                "1",
+                "--min-distinct-exprs",
+                "5",
+            ]
+        )
+        assert rc == 0
+        assert (
+            m.call_args.kwargs["min_cluster_size"],
+            m.call_args.kwargs["min_repos"],
+            m.call_args.kwargs["min_distinct_exprs"],
+        ) == (9, 1, 5)
+
+        rc = harvest_main(
+            [
+                "--stage",
+                "cluster",
+                "--db-out",
+                str(db_path),
+                "--data-dir",
+                str(data_dir),
+                "--cluster-algorithm",
+                "hdbscan",
+            ]
+        )
+        assert rc == 0
+        assert (
+            m.call_args.kwargs["min_cluster_size"],
+            m.call_args.kwargs["min_repos"],
+            m.call_args.kwargs["min_distinct_exprs"],
+        ) == (12, 1, 1)
+
+
+def _seed_persistent_fk_db(db_path: Path) -> None:
+    conn = init_db(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO repos (repo_id, url, license) "
+            "VALUES ('gh:a/b', 'https://github.com/a/b', 'MIT')"
+        )
+        conn.execute(
+            """
+            INSERT INTO mined_predicates (
+                predicate_id, repo_id, file_path, source_kind, language,
+                raw_expression, normalized_expr, embedding_model, embedding
+            )
+            VALUES
+                ('p1', 'gh:a/b', 'src/a.rs', 'runtime_guard', 'Rust',
+                 'a > 0', 'a > 0', 'prev-model', [1.0, 0.0]),
+                ('p2', 'gh:a/b', 'src/b.rs', 'runtime_guard', 'Rust',
+                 'b > 0', 'b > 0', 'prev-model', [0.0, 1.0])
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO canonical_invariants (
+                invariant_id, name, structural_pattern, summary, embedding_model, embedding
+            )
+            VALUES ('ci1', 'Positive', 'Bounded', 'Value is positive', 'prev-model', [1.0, 0.0])
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO invariant_clusters (cluster_id, algorithm, label, member_count, centroid)
+            VALUES ('cl1', 'hdbscan', 'Positive guards', 2, [0.7, 0.7])
+            """
+        )
+        conn.execute(
+            "INSERT INTO cluster_memberships VALUES ('cl1', 'p1', 0.9), ('cl1', 'p2', 0.8)"
+        )
+        conn.execute("INSERT INTO invariant_cluster_links VALUES ('ci1', 'cl1', 'curated')")
+        conn.execute(
+            "INSERT INTO lean_bindings "
+            "VALUES ('lb1', 'ci1', 'Inv.Positive', 'pos_thm', 'theorem', true, 'ok')"
+        )
+    finally:
+        conn.close()
+
+
+def _snapshot_fk_state(db_path: Path) -> dict[str, object]:
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        return {
+            "bindings": conn.execute("SELECT * FROM lean_bindings ORDER BY binding_id").fetchall(),
+            "memberships": conn.execute(
+                "SELECT * FROM cluster_memberships ORDER BY cluster_id, predicate_id"
+            ).fetchall(),
+            "links": conn.execute(
+                "SELECT * FROM invariant_cluster_links ORDER BY invariant_id, cluster_id"
+            ).fetchall(),
+            "pred_models": conn.execute(
+                "SELECT predicate_id, embedding_model FROM mined_predicates ORDER BY predicate_id"
+            ).fetchall(),
+            "ci_models": conn.execute(
+                "SELECT invariant_id, embedding_model FROM canonical_invariants ORDER BY invariant_id"
+            ).fetchall(),
+            "centroids": conn.execute(
+                "SELECT cluster_id, centroid FROM invariant_clusters ORDER BY cluster_id"
+            ).fetchall(),
+        }
+    finally:
+        conn.close()
+
+
+def test_embed_db_preserves_fk_tables_on_failures_and_updates(tmp_path: Path) -> None:
+    """`embed_db` computes before deleting and rolls back + restores FK rows on write errors."""
+    db_path = tmp_path / "persist.duckdb"
+    _seed_persistent_fk_db(db_path)
+    before = _snapshot_fk_state(db_path)
+
+    class FailingFitProvider:
+        model_name = "broken-fit"
+
+        def fit_embed(self, texts: list[str]) -> list[list[float]]:
+            raise RuntimeError(f"fit failed for {len(texts)} cards")
+
+        def embed_query(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+    conn = duckdb.connect(str(db_path))
+    try:
+        with pytest.raises(RuntimeError, match="fit failed"):
+            embed_db(conn, provider=FailingFitProvider())
+    finally:
+        conn.close()
+    assert _snapshot_fk_state(db_path) == before
+
+    class FailingQueryProvider:
+        model_name = "broken-query"
+
+        def fit_embed(self, texts: list[str]) -> list[list[float]]:
+            return [[0.6, 0.8] for _ in texts]
+
+        def embed_query(self, text: str) -> list[float]:
+            raise RuntimeError("canonical embed failed")
+
+    conn = duckdb.connect(str(db_path))
+    try:
+        with pytest.raises(RuntimeError, match="canonical embed failed"):
+            embed_db(conn, provider=FailingQueryProvider())
+    finally:
+        conn.close()
+    assert _snapshot_fk_state(db_path) == before
+
+    class GoodProvider:
+        model_name = "new-model"
+
+        def fit_embed(self, texts: list[str]) -> list[list[float]]:
+            return [[0.6, 0.8] for _ in texts]
+
+        def embed_query(self, text: str) -> list[float]:
+            return [0.8, 0.6]
+
+    # Simulate failure after predicate embeddings were staged, inside the write transaction.
+    conn = duckdb.connect(str(db_path))
+    try:
+        with (
+            patch(
+                "invariant_miner.harvest.stage_update",
+                side_effect=RuntimeError("simulated write error"),
+            ),
+            pytest.raises(RuntimeError, match="simulated write error"),
+        ):
+            embed_db(conn, provider=GoodProvider())
+    finally:
+        conn.close()
+    assert _snapshot_fk_state(db_path) == before
+
+    # Successful run updates models/centroids and keeps all FK rows intact across reopen.
+    conn = duckdb.connect(str(db_path))
+    try:
+        stats = embed_db(conn, provider=GoodProvider())
+    finally:
+        conn.close()
+    assert stats == {"embedded_predicates": 2, "embedded_canonicals": 1, "centroids": 1}
+    after = _snapshot_fk_state(db_path)
+    assert after["bindings"] == before["bindings"]
+    assert after["memberships"] == before["memberships"]
+    assert after["links"] == before["links"]
+    assert after["pred_models"] == [("p1", "new-model"), ("p2", "new-model")]
+    assert after["ci_models"] == [("ci1", "new-model")]
+
+
+def test_embed_db_empty_predicates_leaves_lean_bindings_untouched() -> None:
+    """When no predicates exist, `embed_db` returns zeros without mutating `lean_bindings`."""
+    conn = init_db(":memory:")
+    try:
+        conn.execute(
+            "INSERT INTO canonical_invariants (invariant_id, name, structural_pattern, summary) "
+            "VALUES ('ci1', 'Positive', 'Bounded', 's')"
+        )
+        conn.execute(
+            "INSERT INTO lean_bindings "
+            "VALUES ('lb1', 'ci1', 'Inv.Positive', 'pos_thm', 'theorem', true, 'ok')"
+        )
+        assert embed_db(conn) == {
+            "embedded_predicates": 0,
+            "embedded_canonicals": 0,
+            "centroids": 0,
+        }
+        assert conn.execute("SELECT COUNT(*) FROM lean_bindings").fetchone() == (1,)
+    finally:
+        conn.close()

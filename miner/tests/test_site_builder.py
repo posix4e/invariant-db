@@ -485,3 +485,77 @@ def test_app_js_states_and_paper_ids_match_html() -> None:
     assert referenced_ids
     for element_id in sorted(referenced_ids):
         assert f'id="{element_id}"' in paper_html, f"Missing id={element_id!r} in paper.html"
+
+
+def _table_headers(html: str, table_id: str) -> list[str]:
+    match = re.search(
+        rf'<table\b[^>]*id="{re.escape(table_id)}"[^>]*>.*?<thead>(.*?)</thead>',
+        html,
+        flags=re.DOTALL,
+    )
+    assert match is not None, f"Missing table or thead for id={table_id!r}"
+    return [
+        " ".join(re.sub(r"<[^>]+>", "", cell).split())
+        for cell in re.findall(r"<th\b[^>]*>(.*?)</th>", match.group(1), flags=re.DOTALL)
+    ]
+
+
+def test_paper_separates_negative_fpr_table_and_preserves_bundle_invariants(built) -> None:
+    """`paper.html` / `paper.js` keep negative FPR rows out of `#paper-tbl-bench` and copy cleanly."""
+    out_dir, _, payload = built
+    paper_html = (WEB_DIR / "paper.html").read_text(encoding="utf-8")
+    paper_js = (WEB_DIR / "paper.js").read_text(encoding="utf-8")
+
+    # Built bundle matches web/ sources verbatim (CSP, scripts, markup).
+    for fname in ("index.html", "paper.html", "app.js", "paper.js", "styles.css"):
+        assert (out_dir / fname).read_bytes() == (WEB_DIR / fname).read_bytes(), fname
+
+    # Table 2 holds recall/MRR columns only; Table 2b holds short-snippet abstention/FPR columns.
+    assert _table_headers(paper_html, "paper-tbl-bench") == [
+        "Split / Method",
+        "Recall@1 (95% CI)",
+        "Recall@3",
+        "Recall@5",
+        "MRR",
+    ]
+    assert _table_headers(paper_html, "paper-tbl-neg") == [
+        "Configuration",
+        "Threshold",
+        "FPR (95% CI)",
+        "False positives",
+        "Max top score",
+    ]
+    assert len(_table_headers(paper_html, "paper-tbl-long-neg")) == 7
+
+    # `paper.js` must populate `#paper-tbl-bench` strictly from positive splits and hydrate
+    # `#paper-tbl-neg` with the negative-split FPR and single-threshold ablation rows.
+    bench_idx = paper_js.index('getElementById("paper-tbl-bench")')
+    neg_idx = paper_js.index('getElementById("paper-tbl-neg")')
+    long_idx = paper_js.index('getElementById("paper-tbl-long-neg")')
+    assert bench_idx < neg_idx < long_idx
+    bench_block = paper_js[bench_idx:neg_idx]
+    neg_block = paper_js[neg_idx:long_idx]
+    assert "false_positive_rate" not in bench_block
+    assert "single_threshold" not in bench_block
+    assert "splits.negative" not in bench_block
+    for key in ("splits.negative", "false_positive_rate", "single_threshold", "max_top_score"):
+        assert key in neg_block
+
+    # `data.json` carries every field `#paper-tbl-neg` reads.
+    bench = payload["benchmark"]
+    assert isinstance(bench["confidence_threshold"], (int, float))
+    assert isinstance(bench["cluster_confidence_threshold"], (int, float))
+    neg = bench["splits"]["negative"]
+    for entry in (neg["methods"]["hybrid"], neg["methods"]["hybrid_with_clusters"], neg["single_threshold"]):
+        for field in ("false_positive_rate", "false_positive_rate_ci95", "false_positives", "num_tasks"):
+            assert field in entry
+
+    # Continuous section 3 numbering with `#cve-blind` anchor kept intact, and CI-aligned pytest runs.
+    assert 'href="#cve-blind">3.2 ' in paper_html
+    assert 'id="cve-blind">3.2 ' in paper_html
+    assert "3.3 " not in paper_html
+    assert "stage1-scale-tier2" not in paper_html
+    assert "pytest miner benchmarks" not in paper_html
+    assert "pytest miner\npytest benchmarks/cve_corpus" in paper_html
+    assert "--embedding-model sentence-transformers/all-MiniLM-L6-v2" in paper_html
+    assert "--min-repos 2 --min-distinct-exprs 3" in paper_html

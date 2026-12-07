@@ -399,96 +399,148 @@ def load_corpus_manifest(path: str | Path) -> tuple[dict[str, Any], list[CorpusE
 
 
 # Stratified search queries across invariant-rich domains and supported languages.
+# Per-domain caps stay within the default `max_per_domain=160` ceiling (including baseline entries)
+# so later languages in a domain are not starved behind Go/Rust queries.
 STRATIFIED_DISCOVERY_QUERIES: tuple[tuple[str, str, int], ...] = (
     (
         "ledger",
         "topic:defi OR topic:smart-contracts language:Solidity stars:>150 archived:false fork:false",
-        60,
+        40,
     ),
     (
         "ledger",
         "ledger OR accounting OR billing OR payments language:Go stars:>200 archived:false fork:false",
-        50,
+        35,
     ),
     (
         "ledger",
         "ledger OR settlement OR payments language:Rust stars:>150 archived:false fork:false",
-        50,
+        35,
+    ),
+    (
+        "ledger",
+        "ledger OR accounting OR billing OR payments language:Java stars:>200 archived:false fork:false",
+        35,
     ),
     (
         "auth",
         "oauth OR rbac OR authorization OR jwt language:Go stars:>300 archived:false fork:false",
-        50,
+        30,
     ),
     (
         "auth",
         "authentication OR authorization OR rbac language:Python stars:>300 archived:false fork:false",
-        50,
+        30,
     ),
     (
         "auth",
         "oauth OR rbac OR authz OR casbin language:TypeScript stars:>300 archived:false fork:false",
-        50,
+        30,
+    ),
+    (
+        "auth",
+        "oauth OR rbac OR authorization OR jwt language:Java stars:>300 archived:false fork:false",
+        30,
+    ),
+    (
+        "auth",
+        "oauth OR rbac OR authorization OR jwt language:JavaScript stars:>400 archived:false fork:false",
+        30,
     ),
     (
         "consensus",
         "raft OR paxos OR consensus OR distributed-database language:Go stars:>250 archived:false fork:false",
-        50,
+        40,
     ),
     (
         "consensus",
         "raft OR consensus OR distributed language:Rust stars:>200 archived:false fork:false",
-        50,
+        40,
     ),
     (
         "consensus",
         "distributed consensus OR replication language:C++ stars:>300 archived:false fork:false",
-        40,
+        35,
+    ),
+    (
+        "consensus",
+        "raft OR consensus OR distributed OR replication language:Java stars:>300 archived:false fork:false",
+        35,
     ),
     (
         "storage",
         "storage-engine OR kv-store OR lsm OR database language:Rust stars:>300 archived:false fork:false",
-        60,
+        25,
     ),
     (
         "storage",
         "database OR cache OR sql engine language:Go stars:>400 archived:false fork:false",
-        50,
+        20,
     ),
     (
         "storage",
         "sql OR orm OR schema OR migration language:Python stars:>400 archived:false fork:false",
-        50,
+        25,
     ),
     (
         "storage",
         "cache OR serialization OR database language:C++ stars:>500 archived:false fork:false",
-        40,
+        20,
+    ),
+    (
+        "storage",
+        "database OR kv-store OR lsm OR cache OR btree language:C stars:>400 archived:false fork:false",
+        25,
+    ),
+    (
+        "storage",
+        "database OR storage OR ledger OR parser OR cache language:Zig stars:>80 archived:false fork:false",
+        15,
+    ),
+    (
+        "storage",
+        "schema OR migration OR postgresql OR constraints language:SQL stars:>50 archived:false fork:false",
+        20,
     ),
     (
         "workflow",
         "workflow OR state-machine OR scheduler OR queue language:Go stars:>300 archived:false fork:false",
-        50,
+        45,
     ),
     (
         "workflow",
         "workflow OR state-machine OR orchestra language:TypeScript stars:>300 archived:false fork:false",
-        50,
+        45,
+    ),
+    (
+        "workflow",
+        "workflow OR state-machine OR queue OR scheduler language:JavaScript stars:>400 archived:false fork:false",
+        45,
     ),
     (
         "allocation",
         "rate-limit OR load-balancer OR inventory OR booking language:Go stars:>200 archived:false fork:false",
-        50,
+        40,
     ),
     (
         "allocation",
         "rate-limit OR scheduler OR allocator language:Rust stars:>150 archived:false fork:false",
-        50,
+        40,
+    ),
+    (
+        "allocation",
+        "allocator OR rate-limit OR scheduler OR load-balancer language:C stars:>300 archived:false fork:false",
+        40,
+    ),
+    (
+        "allocation",
+        "allocator OR scheduler OR queue OR runtime language:Zig stars:>80 archived:false fork:false",
+        30,
     ),
     (
         "formal",
         "dafny OR verus OR formal-verification OR kani stars:>40 archived:false fork:false",
-        60,
+        55,
     ),
     (
         "formal",
@@ -512,10 +564,15 @@ def discover_permissive_repos(
     search_sleep_seconds: float = 2.2,
     max_per_domain: int = 160,
 ) -> dict[str, Any]:
-    """Discover a stratified set of permissive repositories via GitHub search."""
+    """Discover a stratified set of permissive repositories via GitHub search.
+
+    `target_repos` counts active (non-`skip`) repositories; `skip`-marked baseline entries are
+    preserved in the returned manifest and excluded from re-discovery without consuming budget.
+    """
     repos: list[dict[str, Any]] = []
     seen: set[str] = set()
     domain_counts: dict[str, int] = defaultdict(int)
+    active_count = 0
 
     if baseline_manifest is not None:
         base_payload = json.loads(Path(baseline_manifest).read_text(encoding="utf-8"))
@@ -528,9 +585,10 @@ def discover_permissive_repos(
             repos.append(dict(item))
             if not item.get("skip"):
                 domain_counts[item.get("domain_hint", "general")] += 1
+                active_count += 1
 
     for q_idx, (domain_hint, query_str, max_results) in enumerate(queries):
-        if len(repos) >= target_repos:
+        if active_count >= target_repos:
             break
         if domain_counts[domain_hint] >= max_per_domain:
             continue
@@ -539,7 +597,7 @@ def discover_permissive_repos(
         per_page = 100
         max_pages = 3
         for page in range(1, max_pages + 1):
-            if remaining_for_query <= 0 or len(repos) >= target_repos:
+            if remaining_for_query <= 0 or active_count >= target_repos:
                 break
             if q_idx > 0 or page > 1:
                 time.sleep(search_sleep_seconds)
@@ -577,10 +635,11 @@ def discover_permissive_repos(
                     }
                 )
                 domain_counts[domain_hint] += 1
+                active_count += 1
                 remaining_for_query -= 1
                 added_in_page += 1
                 if (
-                    len(repos) >= target_repos
+                    active_count >= target_repos
                     or domain_counts[domain_hint] >= max_per_domain
                     or remaining_for_query <= 0
                 ):
